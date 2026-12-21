@@ -56,7 +56,44 @@ pub struct Recipe {
     /// Global prerequisite: if it fails, nothing runs.
     #[serde(default)]
     pub prerequisite: Option<Check>,
+    /// How to open the tool (the app's "Ouvrir" button).
+    #[serde(default)]
+    pub launch: Option<Launch>,
+    /// Is the tool on the machine? Used when the prerequisite fails,
+    /// to tell "installed but not started" from "not installed".
+    #[serde(default)]
+    pub installed: Option<Check>,
     pub steps: Vec<Step>,
+}
+
+/// Opening the tool: one shell command per system (`command` serves
+/// every system that has no variant of its own). Started without
+/// waiting: a desktop app opens, a terminal tool opens in a terminal.
+#[derive(Deserialize, Clone)]
+pub struct Launch {
+    /// Button text; "Ouvrir <name>" by default.
+    #[serde(default)]
+    pub label: Option<String>,
+    #[serde(default)]
+    pub command: Option<String>,
+    #[serde(default)]
+    pub command_macos: Option<String>,
+    #[serde(default)]
+    pub command_linux: Option<String>,
+    #[serde(default)]
+    pub command_windows: Option<String>,
+}
+
+impl Launch {
+    /// The command for this system, if the recipe gives one.
+    pub fn command_here(&self) -> Option<&str> {
+        let specific = match crate::session::current_system() {
+            "macos" => &self.command_macos,
+            "windows" => &self.command_windows,
+            _ => &self.command_linux,
+        };
+        specific.as_deref().or(self.command.as_deref())
+    }
 }
 
 #[derive(Deserialize, Clone)]

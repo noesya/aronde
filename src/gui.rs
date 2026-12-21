@@ -20,9 +20,10 @@ use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::Arc;
 use std::thread;
 
-const ICON: &[u8] = include_bytes!("../assets/icone.png");
-const FONT_REGULAR: &[u8] = include_bytes!("../assets/fonts/Aspekta-400.otf");
-const FONT_BOLD: &[u8] = include_bytes!("../assets/fonts/Aspekta-700.otf");
+const ICON: &[u8] = include_bytes!("../release/assets/icone-app.png");
+const LOGO: &[u8] = include_bytes!("../release/assets/logo.png");
+const FONT_REGULAR: &[u8] = include_bytes!("../release/assets/fonts/Aspekta-400.otf");
+const FONT_BOLD: &[u8] = include_bytes!("../release/assets/fonts/Aspekta-700.otf");
 
 const INK: Color32 = Color32::from_rgb(0x11, 0x11, 0x11);
 const MUTED: Color32 = Color32::from_rgb(0x5c, 0x5c, 0x5c);
@@ -57,7 +58,11 @@ pub fn run() -> Result<(), String> {
 enum State {
     Checking,
     Ready,
-    Todo,
+    /// Something to do; `true` when part of it is already in place.
+    Todo(bool),
+    /// The tool is installed but not started.
+    Closed(String),
+    /// The tool is not installed (or Aronde cannot tell).
     Blocked(String),
     Error(String),
 }
@@ -66,6 +71,8 @@ struct Card {
     entry: Entry,
     readme: String,
     state: State,
+    /// Result of the last "open the tool" (text, success).
+    note: Option<(String, bool)>,
 }
 
 enum Line {
@@ -94,6 +101,15 @@ enum Msg {
     Line(Line),
     Ask(Question),
     Finished(String, bool),
+    Opened(String, Result<String, String>),
+}
+
+#[derive(Clone, Copy)]
+enum Refresh {
+    /// At startup: Aronde at most once a day, frameworks every time.
+    Startup,
+    /// "Actualiser": the frameworks, now.
+    Frameworks,
 }
 
 enum Screen {
@@ -116,6 +132,7 @@ struct App {
     typed: String,
     about: bool,
     markdown: CommonMarkCache,
+    logo: Option<egui::TextureHandle>,
     /// Development: picture of a screen (see gui_shot).
     #[cfg(debug_assertions)]
     shot: Option<(String, String, u32)>,
@@ -139,25 +156,30 @@ impl App {
             typed: String::new(),
             about: false,
             markdown: CommonMarkCache::default(),
+            logo: load_logo(ctx),
             #[cfg(debug_assertions)]
             shot: crate::gui_shot::wanted().map(|(path, screen)| (path, screen, 0)),
         };
-        app.start_loading(true);
+        app.start_loading(Refresh::Startup);
         app
     }
 
     /// Updates (Aronde, frameworks), then the catalogue, then the state
     /// of each framework on this machine — all in the background.
-    fn start_loading(&mut self, updates: bool) {
+    fn start_loading(&mut self, refresh: Refresh) {
         self.loading = true;
         let tx = self.tx.clone();
         let ctx = self.ctx.clone();
         thread::spawn(move || {
-            if updates {
-                let mut notices = crate::update::check_at_startup();
-                notices.extend(crate::catalog::sync_at_startup());
-                let _ = tx.send(Msg::Notices(notices));
-            }
+            let notices = match refresh {
+                Refresh::Startup => {
+                    let mut notices = crate::update::check_at_startup();
+                    notices.extend(crate::catalog::sync_on_open());
+                    notices
+                }
+                Refresh::Frameworks => crate::catalog::refresh_now(),
+            };
+            let _ = tx.send(Msg::Notices(notices));
             let sources = sources::load();
             let mut cards = Vec::new();
             let mut broken = Vec::new();
@@ -165,7 +187,7 @@ impl App {
                 match entry {
                     Ok(entry) => {
                         let readme = without_comments(&sources.readme(&entry.id).unwrap_or_default());
-                        cards.push(Card { entry, readme, state: State::Checking });
+                        cards.push(Card { entry, readme, state: State::Checking, note: None });
                     }
                     Err(problem) => broken.push(problem),
                 }
@@ -189,6 +211,36 @@ impl App {
             let state = inspect(&sources::load(), &id);
             let _ = tx.send(Msg::State(id, state));
             ctx.request_repaint();
+        });
+    }
+
+    /// Opens the tool, then checks the framework again a few seconds
+    /// later (a desktop app takes a moment to answer).
+    fn open_tool(&mut self, card: usize) {
+        let id = self.cards[card].entry.id.clone();
+        self.cards[card].note = Some(("Ouverture…".into(), true));
+        let tx = self.tx.clone();
+        let ctx = self.ctx.clone();
+        thread::spawn(move || {
+            let sources = sources::load();
+            let result = engine::open_tool(&sources, &id);
+            let ok = result.is_ok();
+            let _ = tx.send(Msg::Opened(id.clone(), result));
+            ctx.request_repaint();
+            // A desktop app takes a while to answer: check again every
+            // 3 seconds, for a minute at most, until it is reachable.
+            if ok {
+                for _ in 0..20 {
+                    thread::sleep(std::time::Duration::from_secs(3));
+                    let state = inspect(&sources, &id);
+                    let waiting = matches!(state, State::Closed(_) | State::Blocked(_));
+                    let _ = tx.send(Msg::State(id.clone(), state));
+                    ctx.request_repaint();
+                    if !waiting {
+                        break;
+                    }
+                }
+            }
         });
     }
 
@@ -236,6 +288,14 @@ impl App {
                     self.typed.clear();
                     self.question = Some(question);
                 }
+                Msg::Opened(id, result) => {
+                    if let Some(card) = self.cards.iter_mut().find(|c| c.entry.id == id) {
+                        card.note = Some(match result {
+                            Ok(text) => (text, true),
+                            Err(e) => (format!("Impossible d'ouvrir l'outil : {e}"), false),
+                        });
+                    }
+                }
                 Msg::Finished(text, ok) => {
                     let mut card = None;
                     if let Some(job) = &mut self.job {
@@ -273,9 +333,10 @@ fn without_comments(text: &str) -> String {
 fn inspect(sources: &sources::Sources, id: &str) -> State {
     match engine::inspect(sources, id) {
         Ok(inspection) => match inspection.blocked {
+            Some(problem) if inspection.closed => State::Closed(problem),
             Some(problem) => State::Blocked(problem),
             None if inspection.complete() => State::Ready,
-            None => State::Todo,
+            None => State::Todo(inspection.done > 0),
         },
         Err(e) => State::Error(e),
     }
@@ -324,6 +385,13 @@ impl Ui for Window {
 }
 
 // -------------------------------------------------------------- look
+
+fn load_logo(ctx: &egui::Context) -> Option<egui::TextureHandle> {
+    let image = image::load_from_memory(LOGO).ok()?.to_rgba8();
+    let size = [image.width() as usize, image.height() as usize];
+    let pixels = egui::ColorImage::from_rgba_unmultiplied(size, image.as_raw());
+    Some(ctx.load_texture("logo", pixels, egui::TextureOptions::LINEAR))
+}
 
 fn setup_look(ctx: &egui::Context) {
     let mut fonts = FontDefinitions::default();
@@ -386,11 +454,64 @@ fn tone_color(tone: Tone) -> Color32 {
     }
 }
 
+/// Ready to use, or installed but not started: opening the tool is
+/// what the person wants first.
+fn launch_first(state: &State) -> bool {
+    matches!(state, State::Ready | State::Closed(_) | State::Blocked(_))
+}
+
+fn install_label(state: &State) -> &'static str {
+    match state {
+        State::Ready => "Vérifier et compléter",
+        State::Todo(true) => "Compléter l'installation",
+        _ => "Installer",
+    }
+}
+
+struct CardActions {
+    discover: bool,
+    install: bool,
+    launch: bool,
+    recheck: bool,
+}
+
+/// The buttons of a card, the most useful one in dark.
+fn card_actions(ui: &mut egui::Ui, card: &Card) -> CardActions {
+    let mut actions = CardActions { discover: false, install: false, launch: false, recheck: false };
+    let first = launch_first(&card.state) && card.entry.launch.is_some();
+    let label = install_label(&card.state);
+    let enabled = matches!(card.state, State::Ready | State::Todo(_));
+    // The dark button comes first.
+    if !first {
+        actions.install = ui.add_enabled(enabled, primary(label)).clicked();
+    }
+    if let Some(launch) = &card.entry.launch {
+        let button = if first { primary(launch) } else { egui::Button::new(launch.clone()) };
+        actions.launch = ui.add(button).clicked();
+    }
+    if first {
+        actions.install = ui.add_enabled(enabled, egui::Button::new(label)).clicked();
+    }
+    actions.discover = ui.button("Découvrir").clicked();
+    if matches!(card.state, State::Blocked(_) | State::Closed(_)) {
+        actions.recheck = ui.button("Vérifier à nouveau").clicked();
+    }
+    actions
+}
+
+fn note(ui: &mut egui::Ui, card: &Card) {
+    if let Some((text, ok)) = &card.note {
+        ui.label(RichText::new(text).color(if *ok { MUTED } else { BAD }));
+    }
+}
+
 fn state_badge(ui: &mut egui::Ui, state: &State) {
     let (text, color) = match state {
         State::Checking => ("Vérification…".to_string(), MUTED),
         State::Ready => ("✓ Installé".to_string(), GOOD),
-        State::Todo => ("À installer".to_string(), WAIT),
+        State::Todo(false) => ("À installer".to_string(), WAIT),
+        State::Todo(true) => ("À compléter".to_string(), WAIT),
+        State::Closed(_) => ("Pas ouvert".to_string(), WAIT),
         State::Blocked(_) => ("Outil manquant".to_string(), BAD),
         State::Error(_) => ("Illisible".to_string(), BAD),
     };
@@ -410,7 +531,21 @@ impl eframe::App for App {
             .frame(Frame::new().fill(CARD).inner_margin(Margin::symmetric(24, 14)))
             .show(ui, |ui| {
                 ui.horizontal(|ui| {
-                    ui.label(bold("Aronde", 24.0));
+                    match &self.logo {
+                        Some(logo) => {
+                            let height = 40.0;
+                            let [w, h] = logo.resolution();
+                            ui.add(
+                                egui::Image::new(logo)
+                                    .fit_to_exact_size(egui::vec2(height * w as f32 / h as f32, height))
+                                    .alt_text("Aronde"),
+                            );
+                            ui.add_space(8.0);
+                        }
+                        None => {
+                            ui.label(bold("Aronde", 24.0));
+                        }
+                    }
                     ui.label(
                         RichText::new("Des outils d'IA souverains, métier par métier")
                             .color(MUTED),
@@ -502,7 +637,7 @@ impl App {
                     ));
                     if ui.add(primary("Réessayer")).clicked() {
                         self.notices.clear();
-                        self.start_loading(true);
+                        self.start_loading(Refresh::Startup);
                     }
                 });
             }
@@ -510,6 +645,7 @@ impl App {
             let mut open = None;
             let mut install = None;
             let mut recheck = None;
+            let mut launch = None;
             for (index, card) in self.cards.iter().enumerate() {
                 card_frame().show(ui, |ui| {
                     ui.set_width(ui.available_width());
@@ -523,25 +659,31 @@ impl App {
                     ui.label(
                         RichText::new(format!("Outil : {}", card.entry.tool_name)).color(MUTED),
                     );
-                    if let State::Blocked(problem) = &card.state {
-                        ui.label(RichText::new(problem).color(BAD));
+                    match &card.state {
+                        State::Blocked(problem) => {
+                            ui.label(RichText::new(problem).color(BAD));
+                        }
+                        State::Closed(problem) => {
+                            ui.label(RichText::new(problem).color(WAIT));
+                        }
+                        _ => {}
                     }
-                    ui.horizontal(|ui| {
-                        if ui.button("Découvrir").clicked() {
+                    ui.horizontal_wrapped(|ui| {
+                        let actions = card_actions(ui, card);
+                        if actions.discover {
                             open = Some(index);
                         }
-                        let label = match card.state {
-                            State::Ready => "Vérifier et compléter",
-                            _ => "Installer",
-                        };
-                        let enabled = matches!(card.state, State::Ready | State::Todo);
-                        if ui.add_enabled(enabled, primary(label)).clicked() {
+                        if actions.install {
                             install = Some(index);
                         }
-                        if matches!(card.state, State::Blocked(_)) && ui.button("Vérifier à nouveau").clicked() {
+                        if actions.launch {
+                            launch = Some(index);
+                        }
+                        if actions.recheck {
                             recheck = Some(index);
                         }
                     });
+                    note(ui, card);
                 });
                 ui.add_space(4.0);
             }
@@ -552,7 +694,8 @@ impl App {
 
             ui.add_space(8.0);
             if ui.button("Actualiser").clicked() {
-                self.start_loading(false);
+                self.notices.clear();
+                self.start_loading(Refresh::Frameworks);
             }
 
             if let Some(index) = open {
@@ -561,6 +704,9 @@ impl App {
             if let Some(index) = recheck {
                 self.cards[index].state = State::Checking;
                 self.refresh(index);
+            }
+            if let Some(index) = launch {
+                self.open_tool(index);
             }
             if let Some(index) = install {
                 self.start_install(index, false);
@@ -580,6 +726,7 @@ impl App {
         let card = &self.cards[index];
         let mut install = None;
         let mut recheck = false;
+        let mut launch = false;
 
         ui.horizontal(|ui| {
             ui.heading(&card.entry.name);
@@ -602,15 +749,30 @@ impl App {
             State::Blocked(problem) | State::Error(problem) => {
                 ui.label(RichText::new(problem).color(BAD));
             }
+            State::Closed(problem) => {
+                ui.label(RichText::new(problem).color(WAIT));
+            }
             _ => {}
         }
-        ui.horizontal(|ui| {
-            let enabled = matches!(card.state, State::Ready | State::Todo);
-            let label = match card.state {
-                State::Ready => "Vérifier et compléter",
-                _ => "Installer",
+        ui.horizontal_wrapped(|ui| {
+            let enabled = matches!(card.state, State::Ready | State::Todo(_));
+            if let Some(label) = &card.entry.launch {
+                let button = if launch_first(&card.state) {
+                    primary(label)
+                } else {
+                    egui::Button::new(label.clone())
+                };
+                if ui.add(button).clicked() {
+                    launch = true;
+                }
+            }
+            let label = install_label(&card.state);
+            let button = if launch_first(&card.state) && card.entry.launch.is_some() {
+                egui::Button::new(label)
+            } else {
+                primary(label)
             };
-            if ui.add_enabled(enabled, primary(label)).clicked() {
+            if ui.add_enabled(enabled, button).clicked() {
                 install = Some(false);
             }
             if ui
@@ -623,6 +785,7 @@ impl App {
                 recheck = true;
             }
         });
+        note(ui, card);
         ui.separator();
 
         let readme = card.readme.clone();
@@ -637,6 +800,9 @@ impl App {
         if recheck {
             self.cards[index].state = State::Checking;
             self.refresh(index);
+        }
+        if launch {
+            self.open_tool(index);
         }
         if let Some(dry_run) = install {
             self.start_install(index, dry_run);

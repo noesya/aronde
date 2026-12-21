@@ -57,12 +57,32 @@ pub fn origin() -> String {
 /// Runs at startup. Returns what is worth telling the user (empty when
 /// all is well); never interrupts what follows.
 pub fn sync_at_startup() -> Vec<String> {
+    sync(false)
+}
+
+/// Opening the app: one call to the forge each time, so a corrected
+/// recipe reaches people at their next opening, not the next day.
+pub fn sync_on_open() -> Vec<String> {
+    sync(true)
+}
+
+/// Asked by the person ("Actualiser"): looks for new frameworks now,
+/// whatever the daily rhythm, and says when nothing changed.
+pub fn refresh_now() -> Vec<String> {
+    let mut notices = sync(true);
+    if notices.is_empty() && crate::sources::override_folder().is_none() {
+        notices.push("Les métiers sont à jour.".into());
+    }
+    notices
+}
+
+fn sync(force: bool) -> Vec<String> {
     let mut notices = Vec::new();
     if crate::sources::override_folder().is_some() {
         return notices;
     }
     let present = present();
-    if present && (crate::update::disabled() || checked_today()) {
+    if present && !force && (crate::update::disabled() || checked_today()) {
         return notices;
     }
     if present {
@@ -77,6 +97,8 @@ pub fn sync_at_startup() -> Vec<String> {
                     "Impossible de télécharger les métiers ({}) : {error}. Vérifiez la connexion à Internet et relancez Aronde.",
                     origin()
                 ));
+            } else if force {
+                notices.push(format!("Impossible de vérifier les métiers : {error}."));
             }
             return notices; // without a copy, retried on the next launch
         }

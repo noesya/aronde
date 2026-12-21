@@ -303,12 +303,9 @@ impl Session {
     }
 }
 
-/// Runs a shell command: `sh -c` on Unix, `cmd /C` on Windows.
-/// Known secrets are exported through the environment
-/// (`$ARONDE_KEYCHAIN_ACCOUNT` / `%ARONDE_KEYCHAIN_ACCOUNT%`), never as
-/// an argument. Without `out` (checks), the answer is the exit code
-/// alone; with it, every printed line is passed on.
-pub fn run_command(command: &str, ctx: &Context, out: Option<&dyn Ui>) -> Result<bool, String> {
+/// A shell command ready to start: `sh -c` on Unix, `cmd /C` on
+/// Windows, secrets in the environment, nothing on standard input.
+fn shell(command: &str, ctx: &Context) -> std::process::Command {
     let mut child;
     #[cfg(windows)]
     {
@@ -327,6 +324,31 @@ pub fn run_command(command: &str, ctx: &Context, out: Option<&dyn Ui>) -> Result
         child.env(keychain::env_var(account), value);
     }
     child.stdin(Stdio::null());
+    child
+}
+
+/// Starts a command without waiting for it (opening a tool): the
+/// answer only says whether it could start.
+pub fn start_command(command: &str, ctx: &Context) -> Result<(), String> {
+    let mut child = shell(command, ctx);
+    child.stdout(Stdio::null()).stderr(Stdio::null());
+    let mut running = child
+        .spawn()
+        .map_err(|e| format!("impossible de lancer la commande : {e}"))?;
+    // Reaped in the background, so no finished process lingers.
+    std::thread::spawn(move || {
+        let _ = running.wait();
+    });
+    Ok(())
+}
+
+/// Runs a shell command: `sh -c` on Unix, `cmd /C` on Windows.
+/// Known secrets are exported through the environment
+/// (`$ARONDE_KEYCHAIN_ACCOUNT` / `%ARONDE_KEYCHAIN_ACCOUNT%`), never as
+/// an argument. Without `out` (checks), the answer is the exit code
+/// alone; with it, every printed line is passed on.
+pub fn run_command(command: &str, ctx: &Context, out: Option<&dyn Ui>) -> Result<bool, String> {
+    let mut child = shell(command, ctx);
     let Some(out) = out else {
         child.stdout(Stdio::null()).stderr(Stdio::null());
         return match child.status() {

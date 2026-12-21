@@ -6,7 +6,7 @@ Au premier lancement, Windows peut afficher « Windows a protégé votre ordinat
 
 Aronde vous présente les métiers disponibles. Pour chacun, « Découvrir » affiche la fiche, « Installer » règle les outils étape par étape. Chaque étape est expliquée avant d'agir, rien n'est refait si c'est déjà en place, chaque fichier modifié est sauvegardé et chaque action est notée dans un journal. Les clés d'accès sont rangées dans le gestionnaire d'identifiants de Windows.
 
-Aronde et ses métiers se mettent à jour tout seuls au lancement, au plus une fois par jour.
+Aronde se met à jour tout seul au lancement, au plus une fois par jour ; ses métiers, à chaque ouverture.
 
 Pour la ligne de commande, dans une nouvelle invite de commandes : aronde help
 

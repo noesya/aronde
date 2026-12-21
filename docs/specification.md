@@ -27,7 +27,7 @@ Rien n'est embarqué dans le binaire : Aronde télécharge cette arborescence da
 
 ```toml
 id = "strategie"          # identifiant (nom du dossier)
-name = "Stratégie"       # affiché
+name = "Stratégie"        # affiché
 summary = "…"             # une ligne, sur la carte de l'app et dans « aronde list »
 description = "…"         # court paragraphe, affiché à l'installation
 license = "CC BY-SA 4.0"  # licence des contenus du cadre
@@ -54,8 +54,18 @@ name = "AnythingLLM"    # affiché
 description = "…"
 
 [prerequisite]            # optionnel : doit réussir, sinon rien ne s'exécute
-command = "curl -fsS -o /dev/null http://127.0.0.1:3001/"
-command_windows = "curl.exe -fsS -o NUL http://127.0.0.1:3001/"
+command = "curl -fsS -o /dev/null http://127.0.0.1:3001/api/ping"
+command_windows = "curl.exe -fsS -o NUL http://127.0.0.1:3001/api/ping"
+
+[installed]               # optionnel : l'outil est-il sur la machine ? Quand le prérequis échoue,
+command = "test -d /Applications/AnythingLLM.app"   # distingue « pas ouvert » de « pas installé »
+command_windows = "…"
+
+[launch]                  # optionnel : bouton « Ouvrir AnythingLLM » de l'app, « aronde open »
+label = "…"               # texte du bouton (défaut : « Ouvrir <name> »)
+command_macos = "open -a AnythingLLM"
+command_linux = "…"
+command_windows = "…"     # « command » sert aux systèmes sans variante propre
 
 [[steps]]
 id = "workspace"                  # court, pour le journal
@@ -160,7 +170,7 @@ Délibérée et annoncée (aucune télémétrie : le seul appel réseau hors rec
 Les cadres et recettes vivent dans `aronde-metiers` : ils évoluent sans publier de nouveau binaire.
 
 - **Premier lancement** : la branche `main` est téléchargée (archive `.tar.gz` de GitHub) dans `~/.aronde/metiers`. Sans réseau, Aronde le dit et réessaie au lancement suivant.
-- **Ensuite** : au plus une vérification par jour (`~/.aronde/metiers-update.txt`) ; le dernier commit de `main` est comparé à celui de la copie (`~/.aronde/metiers/.aronde-commit`). S'il a changé, l'archive de ce commit est téléchargée, extraite à part, vérifiée (présence de `_tools/`) puis mise à la place de l'ancienne copie. Échec = l'ancienne copie reste.
+- **Ensuite** : à chaque ouverture de l'app, et au plus une fois par jour en ligne de commande (`~/.aronde/metiers-update.txt`) ; « Actualiser » vérifie aussi sur demande ; le dernier commit de `main` est comparé à celui de la copie (`~/.aronde/metiers/.aronde-commit`). S'il a changé, l'archive de ce commit est téléchargée, extraite à part, vérifiée (présence de `_tools/`) puis mise à la place de l'ancienne copie. Échec = l'ancienne copie reste.
 - **Désactivation** : `ARONDE_NO_UPDATE=1` arrête le rafraîchissement (le premier téléchargement reste nécessaire) ; `ARONDE_SOURCES` remplace la copie.
 - **Journal** : consigné sous `aronde/frameworks`.
 

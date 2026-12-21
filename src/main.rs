@@ -46,6 +46,7 @@ Usage:
   aronde list                       List the available business frameworks
   aronde read <framework>           Read the guide of a framework (LISEZMOI)
   aronde check [<framework>]        Check the state of a framework, or all
+  aronde open <framework>           Open the tool of a framework
   aronde install <framework>        Install and configure a framework
       [--dry-run]                     show everything, modify nothing
       [--yes]                         skip the confirmation
@@ -98,6 +99,10 @@ fn main() {
             None => usage_error("aronde read <framework>"),
         },
         "check" => engine::check(rest.first().map(String::as_str)),
+        "open" => match rest.first() {
+            Some(framework) => engine::open_cli(framework),
+            None => usage_error("aronde open <framework>"),
+        },
         "install" => {
             let mut framework = None;
             let mut dry_run = false;

@@ -14,6 +14,7 @@ Aronde tient à un budget de dépendances minimal. Chaque crate directe est just
 | `serde_json` | 1, fonctionnalité `preserve_order` | fusion de `opencode.json` | la fusion doit conserver l'ordre des clés et compléter sans écraser ; `preserve_order` (IndexMap) le garantit — la `serde_json` par défaut (BTreeMap) réordonnerait le fichier de l'utilisateur |
 | `eframe` (egui) | 0.38 | la fenêtre de l'app | 100 % Rust : un seul programme par système, compilable en croisé depuis un Mac (contrairement à Tauri, qui dépend de la vue web de chaque système) ; accessibilité par AccessKit. C'est de loin la plus grosse dépendance : le prix d'une app pour débutants |
 | `egui_commonmark` | 0.27, sans fonctionnalité par défaut (seulement `pulldown_cmark`) | afficher les fiches LISEZMOI (titres, listes, tableaux) dans la fenêtre | les fiches sont en Markdown ; sans chargement d'images ni coloration syntaxique, elle n'ajoute que l'analyseur `pulldown-cmark` |
+| `image` | 0.25, seulement `png` | lire le logo (`release/assets/logo.png`) affiché en tête de la fenêtre | déjà tirée par `eframe` (icône de fenêtre) : la déclarer ne compile rien de plus |
 
 ## Écartées, et pourquoi
 
@@ -25,12 +26,11 @@ Aronde tient à un budget de dépendances minimal. Chaque crate directe est just
 - **`anyhow` / `thiserror`** (erreurs) : les erreurs sont des messages en français destinés à l'utilisateur ; `Result<T, String>` dit exactement cela.
 - **`dialoguer` / `inquire` (interactif)** : deux questions (confirmation, saisie masquée) ; dans la fenêtre, une boîte de dialogue ; dans le terminal, `stty -echo` et la lecture standard suffisent.
 - **`termcolor` / `anstyle`** : sortie terminal sans couleur, pipeable, lisible partout (les couleurs sont dans la fenêtre).
-- **`image`** (directe) : l'icône de la fenêtre passe par celle d'`eframe` ; l'image d'écran de développement (`gui_shot.rs`) écrit son PNG en 60 lignes.
 - **`self_update`** (mise à jour du binaire) : la mise à jour au lancement se fait par le `curl` du système (archive de la plateforme, somme SHA-256 vérifiée dans `checksums.txt`, ancien binaire conservé, remplacement par `tar` / `Expand-Archive`) — la crate imposerait son format d'archive et son client HTTP pour un travail de quatre commandes système.
 
 ## Hors du binaire : chaîne de distribution
 
-La diffusion se fait **en local, depuis un Mac**, par `scripts/release.sh` — pas de CI hébergée. Outils, tous installés hors du dépôt :
+La diffusion se fait **en local, depuis un Mac**, par `release/release.sh` — pas de CI hébergée. Outils, tous installés hors du dépôt :
 
 - `rustup` : cibles macOS (Silicon, Intel), Linux et Windows ;
 - `zig` + `cargo-zigbuild` : compilation croisée vers Linux (glibc 2.17, amd64 et arm64) et Windows (`x86_64-pc-windows-gnu`) sans Docker ni machine virtuelle ;

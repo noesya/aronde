@@ -3,11 +3,11 @@
 # SPDX-License-Identifier: EUPL-1.2
 #
 # Local release, from a Mac: build Aronde for every platform, assemble
-# the beginner-oriented packages in dist/, then (with --publish)
+# the beginner-oriented packages in release/dist/, then (with --publish)
 # publish them as a GitHub release (repository in src/forge.rs).
 #
-#   scripts/release.sh             build, test, package into dist/
-#   scripts/release.sh --publish   same, then publish v<version>
+#   release/release.sh             build, test, package into release/dist/
+#   release/release.sh --publish   same, then publish v<version>
 #
 # Packages (names read by Aronde's automatic update, see src/update.rs):
 #   - macOS Silicon and Intel: DMG with Aronde.app (icon, drag into
@@ -31,7 +31,9 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 FORGE="$(sed -n 's/^pub const URL: &str = "\(.*\)";/\1/p' "$ROOT/src/forge.rs")"
 REPO="$(sed -n 's/^pub const APP: &str = "\(.*\)";/\1/p' "$ROOT/src/forge.rs")"
 FRAMEWORKS="$(sed -n 's/^pub const FRAMEWORKS: &str = "\(.*\)";/\1/p' "$ROOT/src/forge.rs")"
-DIST="$ROOT/dist"
+DIST="$ROOT/release/dist"
+# Release builds stay inside release/ too (development builds: target/).
+export CARGO_TARGET_DIR="$ROOT/release/target"
 PUBLISH=0
 
 for arg in "$@"; do
@@ -105,7 +107,7 @@ STAGING="$(mktemp -d)"
 trap 'rm -rf "$STAGING"' EXIT
 
 # Icons for Windows (.ico, PNG inside) and Linux (256 px PNG).
-sips -z 256 256 assets/icone.png --out "$STAGING/icon-256.png" >/dev/null
+sips -z 256 256 release/assets/icone-app.png --out "$STAGING/icon-256.png" >/dev/null
 python3 -I - "$STAGING/icon-256.png" "$STAGING/aronde.ico" <<'PY'
 import struct, sys
 png = open(sys.argv[1], "rb").read()
@@ -119,12 +121,12 @@ for entry in "${TARGETS[@]}"; do
   echo "== $name ($target)"
   $builder --release --target "$target"
   # zigbuild's glibc suffix (.2.17) is not part of the output folder.
-  out="target/${target%.2.17}/release"
+  out="$CARGO_TARGET_DIR/${target%.2.17}/release"
 
   case "$name" in
     macos-*)
       dmg_name="macos-silicon"; [ "$name" = "macos-x86_64" ] && dmg_name="macos-intel"
-      scripts/package-macos.sh "$out/aronde" "$V" "$DIST/aronde-v$V-$dmg_name.dmg"
+      release/platforms/macos/package.sh "$out/aronde" "$V" "$DIST/aronde-v$V-$dmg_name.dmg"
       # Bare-binary archive, for the automatic update.
       tar -czf "$DIST/aronde-v$V-$name.tar.gz" -C "$out" aronde
       ;;
@@ -136,7 +138,7 @@ for entry in "${TARGETS[@]}"; do
         "$pkg/usr/share/icons/hicolor/256x256/apps"
       cp "$out/aronde" "$pkg/usr/bin/aronde"
       chmod 755 "$pkg/usr/bin/aronde"
-      grep -v '^#' installer/linux/aronde.desktop >"$pkg/usr/share/applications/aronde.desktop"
+      grep -v '^#' release/platforms/linux/aronde.desktop >"$pkg/usr/share/applications/aronde.desktop"
       cp "$STAGING/icon-256.png" "$pkg/usr/share/icons/hicolor/256x256/apps/aronde.png"
       cat >"$pkg/DEBIAN/control" <<EOF
 Package: aronde
@@ -158,8 +160,8 @@ EOF
       ;;
     windows-*)
       stage="$STAGING/$name"; mkdir -p "$stage"
-      cp "$out/aronde.exe" "$STAGING/aronde.ico" installer/windows/Installer-Aronde.bat \
-        installer/windows/LISEZMOI.txt "$stage/"
+      cp "$out/aronde.exe" "$STAGING/aronde.ico" release/platforms/windows/Installer-Aronde.bat \
+        release/platforms/windows/LISEZMOI.txt "$stage/"
       # aronde.exe at the root: the automatic update downloads it too.
       (cd "$stage" && zip -q -X "$DIST/aronde-v$V-$name.zip" ./*)
       ;;
@@ -171,8 +173,8 @@ echo "== Checksums"
 
 if [ "$PUBLISH" = 0 ]; then
   echo
-  echo "Packages ready in dist/. To publish: tag v$V, push it, then"
-  echo "  scripts/release.sh --publish"
+  echo "Packages ready in release/dist/. To publish: tag v$V, push it, then"
+  echo "  release/release.sh --publish"
   exit 0
 fi
 

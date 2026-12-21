@@ -112,6 +112,9 @@ pub struct Entry {
     pub license: Option<String>,
     pub tool_name: String,
     pub tool_description: Option<String>,
+    /// Text of the "open the tool" button, when the recipe says how to
+    /// open it on this system.
+    pub launch: Option<String>,
 }
 
 /// Every framework available, readable or not (`Err` carries the
@@ -122,6 +125,7 @@ pub fn entries(sources: &Sources) -> Vec<Result<Entry, (String, String)>> {
         .into_iter()
         .map(|id| match load_framework(sources, &id) {
             Ok((framework, recipe)) => Ok(Entry {
+                launch: launch_label(&recipe),
                 id: framework.id,
                 name: framework.name,
                 summary: framework.summary,
@@ -135,11 +139,46 @@ pub fn entries(sources: &Sources) -> Vec<Result<Entry, (String, String)>> {
         .collect()
 }
 
+fn launch_label(recipe: &Recipe) -> Option<String> {
+    let launch = recipe.launch.as_ref()?;
+    launch.command_here()?;
+    Some(
+        launch
+            .label
+            .clone()
+            .unwrap_or_else(|| format!("Ouvrir {}", recipe.name)),
+    )
+}
+
+/// Opens the tool of a framework, as its recipe describes; does not
+/// wait for it.
+pub fn open_tool(sources: &Sources, id: &str) -> Result<String, String> {
+    let (framework, recipe) = load_framework(sources, id)?;
+    let Some(command) = recipe.launch.as_ref().and_then(|l| l.command_here()) else {
+        return Err(format!(
+            "la recette de {} ne dit pas comment l'ouvrir sur ce système",
+            recipe.name
+        ));
+    };
+    let mut ctx = framework_context(&framework, &recipe, sources)?;
+    let command = crate::substitution::substitute(command, &mut ctx)?;
+    session::start_command(&command, &ctx)?;
+    crate::journal::Journal::open().event(
+        &framework.id,
+        &recipe.tool,
+        &format!("open the tool: {}", ctx.redact(&command)),
+        &ctx.secrets,
+    );
+    Ok(format!("{} s'ouvre.", recipe.name))
+}
+
 /// State of a framework on this machine, without modifying anything.
 pub struct Inspection {
     pub lines: Vec<(Tone, String)>,
     /// The tool itself is missing (not installed, not started).
     pub blocked: Option<String>,
+    /// The tool is installed, only not started.
+    pub closed: bool,
     pub done: usize,
     pub total: usize,
 }
@@ -150,23 +189,38 @@ impl Inspection {
     }
 }
 
-fn missing_tool(recipe: &Recipe) -> String {
-    format!(
-        "{} n'est pas installé, ou pas ouvert. Installez-le ou ouvrez-le, puis réessayez.",
-        recipe.name
-    )
+/// The prerequisite failed: why, in words a beginner can act on, and
+/// whether the tool is installed (only not started).
+fn missing_tool(recipe: &Recipe, ctx: &mut Context) -> (String, bool) {
+    let name = &recipe.name;
+    match recipe.installed.as_ref().map(|check| session::evaluate(check, ctx)) {
+        Some(Ok(true)) => (
+            format!("{name} est installé mais pas ouvert. Ouvrez-le, puis vérifiez à nouveau."),
+            true,
+        ),
+        Some(Ok(false)) => (
+            format!("{name} n'est pas installé sur cet ordinateur. Installez-le, puis vérifiez à nouveau."),
+            false,
+        ),
+        _ => (
+            format!("{name} n'est pas installé, ou pas ouvert. Installez-le ou ouvrez-le, puis vérifiez à nouveau."),
+            false,
+        ),
+    }
 }
 
 pub fn inspect(sources: &Sources, id: &str) -> Result<Inspection, String> {
     let (framework, recipe) = load_framework(sources, id)?;
     let mut ctx = framework_context(&framework, &recipe, sources)?;
-    let mut result = Inspection { lines: Vec::new(), blocked: None, done: 0, total: 0 };
+    let mut result = Inspection { lines: Vec::new(), blocked: None, closed: false, done: 0, total: 0 };
 
     if let Some(check) = &recipe.prerequisite {
         match session::evaluate(check, &mut ctx) {
             Ok(true) => {}
             Ok(false) => {
-                result.blocked = Some(missing_tool(&recipe));
+                let (problem, closed) = missing_tool(&recipe, &mut ctx);
+                result.blocked = Some(problem);
+                result.closed = closed;
                 return Ok(result);
             }
             Err(e) => {
@@ -243,7 +297,12 @@ pub fn inspect(sources: &Sources, id: &str) -> Result<Inspection, String> {
                     result.lines.push((Tone::Same, format!("{} : déjà fait", step.id)));
                 }
                 Ok(false) => result.lines.push((Tone::Todo, format!("{} : à faire", step.id))),
-                Err(e) => result.lines.push((Tone::Problem, format!("{} : {e}", step.id))),
+                // The check needs a value only known during the
+                // installation (an id returned by an earlier step).
+                Err(_) => result.lines.push((
+                    Tone::Todo,
+                    format!("{} : à faire (vérifié pendant l'installation)", step.id),
+                )),
             },
             None => result.lines.push((
                 Tone::Todo,
@@ -296,7 +355,7 @@ pub fn install(sources: Sources, id: &str, dry_run: bool, ui: Arc<dyn Ui>) -> Re
     if let Some(check) = &recipe.prerequisite {
         let problem = match session::evaluate(check, &mut ctx) {
             Ok(true) => None,
-            Ok(false) => Some(missing_tool(recipe)),
+            Ok(false) => Some(missing_tool(recipe, &mut ctx).0),
             Err(e) => Some(e),
         };
         if let Some(problem) = problem {
@@ -562,6 +621,14 @@ pub fn check(id: Option<&str>) {
     }
     if !all_done {
         exit(1);
+    }
+}
+
+pub fn open_cli(id: &str) {
+    let sources = sources::load();
+    match open_tool(&sources, id) {
+        Ok(message) => println!("{message}"),
+        Err(e) => fail(&e),
     }
 }
 

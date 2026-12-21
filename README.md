@@ -2,7 +2,7 @@
 <!-- SPDX-License-Identifier: EUPL-1.2 -->
 
 <div align="center">
-  <img src="assets/logo.svg" alt="Logo Aronde" width="240">
+  <img src="release/assets/logo.svg" alt="Logo Aronde" width="240">
 </div>
 
 # Aronde
@@ -43,7 +43,7 @@ Désactivation : `ARONDE_NO_UPDATE=1`. Aucune vérification en développement (b
 
 ### Cadres métiers
 
-Au premier lancement, Aronde télécharge [aronde-metiers](https://github.com/noesya/aronde-metiers) dans `~/.aronde/metiers`, puis vérifie au plus une fois par jour si la branche `main` a bougé : un nouveau cadre ou une règle corrigée arrive sans nouvelle version du binaire. Pour travailler sur un clone local :
+Au premier lancement, Aronde télécharge [aronde-metiers](https://github.com/noesya/aronde-metiers) dans `~/.aronde/metiers`, puis vérifie à chaque ouverture de l'app (une fois par jour au plus en ligne de commande, ou sur demande avec « Actualiser ») si la branche `main` a bougé : un nouveau cadre ou une règle corrigée arrive sans nouvelle version du binaire. Pour travailler sur un clone local :
 
 ```sh
 ARONDE_SOURCES=../aronde-metiers cargo run            # l'app
@@ -56,7 +56,7 @@ Le **code est en anglais** (moteur Rust, clés des fichiers TOML, variables `{{�
 
 ## Utilisation
 
-Ouvrez l'app : elle présente les métiers en cartes, avec leur état sur votre machine (« À installer », « Installé », « Outil manquant » quand l'outil n'est pas installé ou pas ouvert). « Découvrir » affiche la fiche du métier ; « Installer » déroule les étapes ; « Voir ce qui serait fait, sans rien modifier » fait une simulation.
+Ouvrez l'app : elle présente les métiers en cartes, avec leur état sur votre machine (« À installer », « Installé », « Outil manquant » quand l'outil n'est pas installé ou pas ouvert). « Découvrir » affiche la fiche du métier ; « Installer » déroule les étapes ; « Ouvrir » lance l'outil du métier (AnythingLLM, OpenCode dans un terminal…), comme sa recette le décrit ; « Voir ce qui serait fait, sans rien modifier » fait une simulation.
 
 En ligne de commande (dans un terminal ; sous macOS, le programme est `/Applications/Aronde.app/Contents/MacOS/aronde`) :
 
@@ -65,6 +65,7 @@ aronde                            ouvrir l'app
 aronde list                       cadres métiers disponibles
 aronde read <cadre>               fiche pédagogique du cadre (LISEZMOI)
 aronde check [<cadre>]            état, étape par étape
+aronde open <cadre>               ouvrir l'outil du cadre
 aronde install <cadre>            installer et configurer
       [--dry-run]                   tout voir, ne rien modifier
       [--yes]                       ne pas demander confirmation
@@ -87,7 +88,7 @@ Les métiers disponibles, leurs fiches et leurs recettes sont décrits dans le d
 
 - Formats des recettes et des cadres, sémantique du moteur : [`docs/specification.md`](docs/specification.md)
 - Dépendances (minimales, chacune justifiée) : [`DEPENDANCES.md`](DEPENDANCES.md)
-- Éléments graphiques et fonte : [`assets/MARQUE.md`](assets/MARQUE.md)
+- Icône de l'app : `release/assets/icone-app.svg`, exportée en `release/assets/icone-app.png` (1024 px) ; les scripts de publication en tirent toutes les tailles
 
 ## Structure
 
@@ -95,12 +96,17 @@ Les métiers disponibles, leurs fiches et leurs recettes sont décrits dans le d
 src/                    moteur Rust (gui.rs : la fenêtre ; ui.rs : ce que le moteur
                         attend de la fenêtre ou du terminal ; forge.rs : adresses GitHub ;
                         catalog.rs : copie locale d'aronde-metiers)
-installer/              Info.plist (macOS), raccourci .desktop (Linux),
-                        installateur Windows, LISEZMOI embarqués dans les paquets
-scripts/release.sh      construction et publication des versions, en local
-scripts/package-macos.sh  Aronde.app et son DMG
+release/                tout ce qui sert à publier une version :
+  release.sh            construction et publication, en local
+  assets/               logo, icônes, fonte (la fonte et l'icône sont aussi
+                        embarquées dans l'app)
+  platforms/            ce qui est propre à chaque système :
+    macos/              Info.plist, LISEZMOI, package.sh (Aronde.app et son DMG)
+    windows/            installateur (raccourcis, icône), LISEZMOI
+    linux/              raccourci .desktop du menu des applications
+  dist/, target/        paquets produits et compilations de publication
+                        (ignorés par git)
 docs/specification.md   spécification des formats et du moteur
-assets/                 logo, icône, marque
 ```
 
 Recettes et cadres : dépôt [aronde-metiers](https://github.com/noesya/aronde-metiers).
@@ -117,13 +123,13 @@ cargo install --locked cargo-zigbuild
 Puis, à chaque version : mettre à jour `version` dans `Cargo.toml`, committer, et
 
 ```sh
-scripts/release.sh
+release/release.sh
 ```
 
-construit et teste, puis range dans `dist/` les DMG puce Apple et Intel (avec `Aronde.app` et son icône), le ZIP Windows avec son installateur et son icône, les `.deb` amd64 et arm64 (avec entrée de menu), les archives binaires (lues par la mise à jour automatique) et `checksums.txt`. Pour publier : créer et pousser l'étiquette `vX.Y.Z`, puis
+construit et teste, puis range dans `release/dist/` les DMG puce Apple et Intel (avec `Aronde.app` et son icône), le ZIP Windows avec son installateur et son icône, les `.deb` amd64 et arm64 (avec entrée de menu), les archives binaires (lues par la mise à jour automatique) et `checksums.txt`. Pour publier : créer et pousser l'étiquette `vX.Y.Z`, puis
 
 ```sh
-scripts/release.sh --publish
+release/release.sh --publish
 ```
 
 qui crée la version sur GitHub (avec le GitHub CLI, `gh auth login` une fois) et y dépose tous les fichiers. Le code Linux et Windows est compilé par compilation croisée mais n'est testé que sur macOS : voir [`DEPENDANCES.md`](DEPENDANCES.md).
@@ -132,4 +138,4 @@ qui crée la version sur GitHub (avec le GitHub CLI, `gh auth login` une fois) e
 
 - **Code** : EUPL-1.2 ([LICENSE](LICENSE))
 - **Contenus des cadres** (dépôt aronde-metiers) : CC BY-SA 4.0
-- **Fonte de marque** : Aspekta (Ivo Dolenc), SIL OFL-1.1, embarquée dans l'app (`assets/fonts/`)
+- **Fonte de marque** : Aspekta (Ivo Dolenc), SIL OFL-1.1, embarquée dans l'app (`release/assets/fonts/`)

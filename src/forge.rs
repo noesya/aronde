@@ -3,7 +3,7 @@
 
 //! Where Aronde and its business frameworks are published: GitHub.
 //! The only place to change if the hosting moves; the release script
-//! (scripts/release.sh) reads the repository from here too.
+//! (release/release.sh) reads the repository from here too.
 
 /// Web address: archives and release files.
 pub const URL: &str = "https://github.com";
