@@ -3,7 +3,7 @@
 
 # Spécification des formats
 
-Aronde est un moteur générique : il ne connaît aucun outil. Il exécute des étapes décrites dans des fichiers TOML — les **recettes** d'outils (`_tools/<id>/recipe.toml`) et les **cadres** métiers (`<id>/framework.toml`), rangés dans le dépôt [`aronde-metiers`](https://codeberg.org/noesya/aronde-metiers). Cette page spécifie ces formats et la sémantique exacte du moteur.
+Aronde est un moteur générique : il ne connaît aucun outil. Il exécute des étapes décrites dans des fichiers TOML — les **recettes** d'outils (`_tools/<id>/recipe.toml`) et les **cadres** métiers (`<id>/framework.toml`), rangés dans le dépôt [`aronde-metiers`](https://github.com/noesya/aronde-metiers). Cette page spécifie ces formats et la sémantique exacte du moteur.
 
 Convention du projet : le **code est en anglais** (moteur Rust, clés des fichiers TOML, variables de substitution, commandes du CLI) ; la **documentation est en français** (cette page, LISEZMOI, valeurs pédagogiques des recettes — les champs `explanation`, `summary`, `description`, `label`).
 
@@ -12,12 +12,11 @@ Convention du projet : le **code est en anglais** (moteur Rust, clés des fichie
 Arborescence du dépôt `aronde-metiers` :
 
 ```
-<id>/framework.toml                 un cadre métier (code/, strategie/…)
+<id>/framework.toml                 un cadre métier
 <id>/LISEZMOI.md                    fiche pédagogique
-<id>/documents|rules/               contenus du métier
-_tools/anythingllm/recipe.toml      recette générique de l'outil
-_tools/opencode/recipe.toml
-_tools/opencode/templates/*.json    modèles de fusion (templates)
+<id>/…                              contenus du métier (documents, règles…)
+_tools/<outil>/recipe.toml          recette générique d'un outil
+_tools/<outil>/templates/…          modèles de fichiers et de fusion
 ```
 
 Est un cadre tout dossier racine qui contient un `framework.toml`, sauf les dossiers techniques, dont le nom commence par `_` (comme `_tools/`) ou par `.` : un dossier sans ce fichier (un métier en cours d'écriture) n'est pas proposé.
@@ -29,7 +28,7 @@ Rien n'est embarqué dans le binaire : Aronde télécharge cette arborescence da
 ```toml
 id = "strategie"          # identifiant (nom du dossier)
 name = "Stratégie"       # affiché
-summary = "…"             # une ligne, pour « aronde list »
+summary = "…"             # une ligne, sur la carte de l'app et dans « aronde list »
 description = "…"         # court paragraphe, affiché à l'installation
 license = "CC BY-SA 4.0"  # licence des contenus du cadre
 
@@ -94,7 +93,7 @@ Les commandes tournent dans `sh -c` sur Unix, `cmd /S /C` sur Windows ; les clé
 | `type` | Champs | Effet |
 |---|---|---|
 | `file` | `source`, `target` | écrit le modèle (cherché dans le dossier du cadre puis celui de l'outil), substitué, à la cible ; **identique ⇒ déjà conforme** |
-| `command` | `command` (+ `command_windows`) | exécute en shell, sorties visibles |
+| `command` | `command` (+ `command_windows`) | exécute en shell, sorties affichées (dans la fenêtre ou le terminal) |
 | `request` | `url`, `method`, `headers`, `body`, `extract` | requête HTTP via le `curl` du système |
 | `json_merge` | `source`, `target` | fusion profonde du JSON dans la cible (voir ci-dessous) ; **aucun changement ⇒ déjà conforme** |
 | `keychain` | `account`, `label` | saisie masquée + enregistrement dans le trousseau (si absente) |
@@ -127,9 +126,11 @@ Pour chaque étape, dans l'ordre :
 5. `for_each` → les points 2-3 sont réévalués **par élément** (`{{item.*}}` substitué), l'action aussi ;
 6. l'action s'exécute ; un fichier modifié est d'abord copié en `<chemin>.aronde-<horodatage>`.
 
-`--dry-run` : tout est décrit (substitué) et journalisé (mention `DRY RUN`), rien n'est exécuté. `--yes` confirme le départ sans question — mais **jamais** le remplacement d'une clé déjà présente dans le trousseau (demande manuelle, défaut : non).
+Simulation (« Voir ce qui serait fait, sans rien modifier » dans l'app, `--dry-run` en ligne de commande) : tout est décrit (substitué) et journalisé (mention `DRY RUN`), rien n'est exécuté. Dans l'app, le bouton « Installer » vaut confirmation du départ ; en ligne de commande, une question la demande, sauf avec `--yes`. Rien ne confirme d'avance le remplacement d'une clé déjà présente dans le trousseau : il est toujours demandé (défaut : non).
 
-Codes de retour : `0` complet ou vérifié conforme ; `1` incomplet (prérequis manquant, échec, interruption) ; `2` erreur d'usage.
+L'app et la ligne de commande passent par le même moteur : il ne s'adresse jamais directement à l'écran mais à une interface (`src/ui.rs`) que la fenêtre et le terminal implémentent chacun (explication d'étape, ligne de résultat, sortie de commande, question oui/non, saisie de clé).
+
+Codes de retour (ligne de commande) : `0` complet ou vérifié conforme ; `1` incomplet (prérequis manquant, échec, interruption) ; `2` erreur d'usage.
 
 ## Journal
 
@@ -137,7 +138,7 @@ Codes de retour : `0` complet ou vérifié conforme ; `1` incomplet (prérequis 
 
 ## Trousseau du système
 
-Service « aronde », un compte par outil (`anythingllm`, `scaleway`…). macOS : `security` (l'écriture passe par l'entrée standard de `security -i` pour rester hors de la liste des processus) ; Linux : `secret-tool` (valeur passée sur l'entrée standard) ; Windows : Gestionnaire d'identifiants (PasswordVault), piloté par un script PowerShell passé sur l'entrée standard de `powershell -Command -`. Toute écriture est **relue et comparée** avant d'être déclarée réussie. La saisie est masquée (`stty -echo` sur Unix, lecture touche à touche sans écho sur Windows), ou lue sur l'entrée standard sans terminal (script).
+Service « aronde », un compte par outil (`anythingllm`, `scaleway`…). macOS : `security` (l'écriture passe par l'entrée standard de `security -i` pour rester hors de la liste des processus) ; Linux : `secret-tool` (valeur passée sur l'entrée standard) ; Windows : Gestionnaire d'identifiants (PasswordVault), piloté par un script PowerShell passé sur l'entrée standard de `powershell -Command -`. Toute écriture est **relue et comparée** avant d'être déclarée réussie. Dans l'app, la clé se saisit dans une boîte de dialogue, champ masqué. En ligne de commande, la saisie est masquée (`stty -echo` sur Unix, lecture touche à touche sans écho sur Windows), ou lue sur l'entrée standard sans terminal (script).
 
 ## Requêtes HTTP
 
@@ -147,29 +148,22 @@ Le `curl` du système (`-fsS`, connexion 5 s, maximum 120 s). En-têtes et corps
 
 Délibérée et annoncée (aucune télémétrie : le seul appel réseau hors recettes est la consultation des versions publiées).
 
-- **Cadence** : au plus une vérification par jour, mémorisée dans `~/.aronde/update.txt` (une date `AAAA-MM-JJ`). Échec réseau = silence, la commande demandée s'exécute.
+- **Cadence** : au plus une vérification par jour, mémorisée dans `~/.aronde/update.txt` (une date `AAAA-MM-JJ`). Échec réseau = silence, Aronde continue. Dans l'app, la vérification tourne en arrière-plan et son résultat s'affiche en tête de l'accueil.
 - **Désactivation** : `ARONDE_NO_UPDATE=1`. En développement (binaire sous `target/`), aucune vérification.
-- **Déroulé** : la dernière version est lue dans l'étiquette de la dernière version publiée sur Codeberg (`noesya/aronde`, API Forgejo) ; si elle est plus récente, l'archive de la plateforme (`aronde-vX-Y-Z-<système>-<arch>.tar.gz` ou `.zip`) est téléchargée, sa **somme SHA-256 comparée à `checksums.txt`**, l'archive extraite (`tar` / `Expand-Archive`) et le binaire remplacé — l'ancien est conservé en `aronde.aronde-<horodatage>`. La commande en cours continue en version locale ; la nouvelle prend effet au lancement suivant. Somme incorrecte = archive rejetée, Aronde continue.
+- **Déroulé** : la dernière version est lue dans l'étiquette de la dernière version publiée sur GitHub (`noesya/aronde`, API GitHub, adresses dans `src/forge.rs`) ; si elle est plus récente, l'archive de la plateforme (`aronde-vX-Y-Z-<système>-<arch>.tar.gz` ou `.zip`) est téléchargée, sa **somme SHA-256 comparée à `checksums.txt`**, l'archive extraite (`tar` / `Expand-Archive`) et le binaire remplacé — l'ancien est conservé en `aronde.aronde-<horodatage>`. L'app ou la commande en cours continue sur la version locale ; la nouvelle prend effet au lancement suivant. Somme incorrecte = archive rejetée, Aronde continue.
 - **Journal** : mises à jour et échecs consignés dans le journal (`aronde/update`), sans valeur secrète (il n'y en a pas).
 
-`aronde version` affiche version, plateforme, état du mécanisme et origine des cadres métiers.
+« À propos » dans l'app, ou `aronde version`, affiche version, plateforme, état du mécanisme et origine des cadres métiers.
 
 ## Mise à jour des cadres métiers
 
 Les cadres et recettes vivent dans `aronde-metiers` : ils évoluent sans publier de nouveau binaire.
 
-- **Premier lancement** : la branche `main` est téléchargée (archive `.tar.gz` de Codeberg) dans `~/.aronde/metiers`. Sans réseau, Aronde le dit et réessaie au lancement suivant.
+- **Premier lancement** : la branche `main` est téléchargée (archive `.tar.gz` de GitHub) dans `~/.aronde/metiers`. Sans réseau, Aronde le dit et réessaie au lancement suivant.
 - **Ensuite** : au plus une vérification par jour (`~/.aronde/metiers-update.txt`) ; le dernier commit de `main` est comparé à celui de la copie (`~/.aronde/metiers/.aronde-commit`). S'il a changé, l'archive de ce commit est téléchargée, extraite à part, vérifiée (présence de `_tools/`) puis mise à la place de l'ancienne copie. Échec = l'ancienne copie reste.
 - **Désactivation** : `ARONDE_NO_UPDATE=1` arrête le rafraîchissement (le premier téléchargement reste nécessaire) ; `ARONDE_SOURCES` remplace la copie.
 - **Journal** : consigné sous `aronde/frameworks`.
 
-## Recettes livrées (résumé)
+## Écrire un métier
 
-- **AnythingLLM** (`strategie`) : API locale `http://127.0.0.1:3001/api/v1` ; clé au trousseau (compte `anythingllm`, validée par `GET /v1/auth`) ; espace créé par `POST /v1/workspace/new` (extraction de `workspace/slug`) ; consigne posée par `POST /v1/workspace/{slug}/update` (champ `openAiPrompt`, vérifiée par une marque) ; documents téléversés par `POST /v1/document/raw-text` (`textContent`, `metadata.title` requis, `addToWorkspaces` = slugs séparés par des virgules).
-- **OpenCode** (`code`) : règles copiées vers `~/.config/opencode/aronde/` ; `instructions` et fournisseur `scaleway` (compatible OpenAI, clé en `{env:SCW_SECRET_KEY}`) fusionnés dans `opencode.json` ; clé Scaleway au trousseau.
-
-## Écrire un cadre tiers
-
-1. Dans un clone d'`aronde-metiers`, créer `<id>/` : `framework.toml`, `LISEZMOI.md`, contenus (Markdown, CC BY-SA 4.0 conseillé).
-2. Réutiliser une recette existante ou en écrire une : chaque étape a son explication en français, son `already`, son prérequis.
-3. Tester depuis ce clone : `ARONDE_SOURCES=. aronde list`, `check`, puis `install --dry-run`. Une fois poussé sur `main`, le cadre arrive chez tout le monde au lancement suivant.
+Voir le dépôt [aronde-metiers](https://github.com/noesya/aronde-metiers) : la liste des métiers et des recettes, et comment en écrire et en tester un nouveau.

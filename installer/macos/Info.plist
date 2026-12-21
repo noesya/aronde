@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-FileCopyrightText: 2026 noesya -->
+<!-- SPDX-License-Identifier: EUPL-1.2 -->
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleName</key>
+  <string>Aronde</string>
+  <key>CFBundleDisplayName</key>
+  <string>Aronde</string>
+  <key>CFBundleIdentifier</key>
+  <string>coop.noesya.aronde</string>
+  <key>CFBundleExecutable</key>
+  <string>aronde</string>
+  <key>CFBundleIconFile</key>
+  <string>Aronde</string>
+  <key>CFBundlePackageType</key>
+  <string>APPL</string>
+  <key>CFBundleShortVersionString</key>
+  <string>@VERSION@</string>
+  <key>CFBundleVersion</key>
+  <string>@VERSION@</string>
+  <key>CFBundleDevelopmentRegion</key>
+  <string>fr</string>
+  <key>LSMinimumSystemVersion</key>
+  <string>11.0</string>
+  <key>LSApplicationCategoryType</key>
+  <string>public.app-category.utilities</string>
+  <key>NSHighResolutionCapable</key>
+  <true/>
+  <key>NSHumanReadableCopyright</key>
+  <string>© 2026 noesya — EUPL 1.2</string>
+</dict>
+</plist>

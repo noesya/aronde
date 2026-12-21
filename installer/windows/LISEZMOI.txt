@@ -1,24 +1,13 @@
-Aronde — installer, configurer et vérifier des outils d'IA souverains
-----------------------------------------------------------------------
+Aronde — des outils d'IA souverains, métier par métier
 
-Installation : dézippez l'archive, puis double-cliquez sur
-« Install-Aronde.bat ». Le binaire est copié dans votre dossier
-personnel, dans .local\bin.
+Installation : dézippez l'archive, puis double-cliquez sur « Installer-Aronde.bat ». Aronde s'installe dans votre dossier personnel, sans droits d'administrateur, et apparaît dans le menu Démarrer et sur le Bureau.
 
-Premiers pas, dans l'invite de commandes (rouverte après
-l'installation) :
-  aronde list            les cadres métiers disponibles
-  aronde read code       la fiche pédagogique d'un cadre
-  aronde install code    installer et configurer un cadre
+Au premier lancement, Windows peut afficher « Windows a protégé votre ordinateur ». Cliquez sur « Informations complémentaires », puis sur « Exécuter quand même ».
 
-Principes : vérifier avant d'agir, ne faire que ce qui manque
-(deuxième passage = rien à faire), sauvegarde de tout fichier modifié,
-journal de chaque action, clés d'API dans le gestionnaire
-d'identifiants de Windows.
+Aronde vous présente les métiers disponibles. Pour chacun, « Découvrir » affiche la fiche, « Installer » règle les outils étape par étape. Chaque étape est expliquée avant d'agir, rien n'est refait si c'est déjà en place, chaque fichier modifié est sauvegardé et chaque action est notée dans un journal. Les clés d'accès sont rangées dans le gestionnaire d'identifiants de Windows.
 
-La mise à jour se fait au lancement (au plus une vérification par
-jour ; désactivable avec la variable ARONDE_NO_UPDATE=1).
+Aronde et ses métiers se mettent à jour tout seuls au lancement, au plus une fois par jour.
 
-Code sous licence EUPL-1.2, contenus sous licence CC BY-SA 4.0.
-Dépôt : https://codeberg.org/noesya/aronde
-Cadres métiers : https://codeberg.org/noesya/aronde-metiers
+Pour la ligne de commande, dans une nouvelle invite de commandes : aronde help
+
+Code sous licence EUPL-1.2, contenus sous licence CC BY-SA 4.0. Un projet noesya.

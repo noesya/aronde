@@ -9,49 +9,59 @@
 
 Installer, configurer et **vérifier** des outils d'IA souverains — local d'abord, repli sur un cloud souverain — **cadre métier par cadre métier**.
 
-Le moteur ne connaît aucun outil : il exécute des étapes décrites dans des recettes TOML et des cadres métiers que l'on peut lire, relire, diffuser et adapter. Ce savoir-faire vit dans un dépôt à part, [**aronde-metiers**](https://codeberg.org/noesya/aronde-metiers) (un dossier par métier : `code/`, `strategie/`…, et `_tools/` pour les recettes) ; Aronde le télécharge au premier lancement et le tient à jour. Tout ce qu'Aronde fait est expliqué en français avant d'être fait, journalisé, et vérifié : **un deuxième passage ne fait rien**.
+Aronde est **une app pour débutants** : on l'ouvre d'un double-clic, on choisit un métier, on lit sa fiche, on clique sur « Installer ». Chaque étape s'affiche avec son explication avant d'agir ; quand une clé d'accès est nécessaire, une fenêtre la demande et la range dans le trousseau du système. Le même programme reste utilisable en ligne de commande.
+
+Le moteur ne connaît aucun outil : il exécute des étapes décrites dans des recettes TOML et des cadres métiers que l'on peut lire, relire, diffuser et adapter. Ce savoir-faire vit dans un dépôt à part, [**aronde-metiers**](https://github.com/noesya/aronde-metiers) (un dossier par métier : `code/`, `strategie/`…, et `_tools/` pour les recettes) ; Aronde le télécharge au premier lancement et le tient à jour. Tout ce qu'Aronde fait est expliqué en français avant d'être fait, journalisé, et vérifié : **un deuxième passage ne fait rien**.
 
 ## Installation
 
 ### Grand public — télécharger, double-cliquer
 
-Les [versions publiées](https://codeberg.org/noesya/aronde/releases) contiennent un installateur par système ; la somme de contrôle de chaque fichier est dans `checksums.txt` :
+Les [versions publiées](https://github.com/noesya/aronde/releases) contiennent l'app pour chaque système ; la somme de contrôle de chaque fichier est dans `checksums.txt` :
 
-- **macOS** (Silicone ou Intel) : ouvrez l'image disque `.dmg`, double-cliquez sur « Install-Aronde.command » — le binaire est copié dans `~/.local/bin`, ajouté au chemin de votre Terminal ;
-- **Windows** : dézippez l'archive, double-cliquez sur « Install-Aronde.bat », rouvrez une invite de commandes ;
-- **Linux** (Debian, Ubuntu…) : double-cliquez sur le paquet `.deb`, ou `sudo apt install ./aronde-v*.deb`.
+- **macOS** (puce Apple ou Intel) : ouvrez l'image disque `.dmg` et glissez Aronde dans Applications ;
+- **Windows** : dézippez l'archive et double-cliquez sur « Installer-Aronde.bat » : Aronde s'installe sans droits d'administrateur et apparaît dans le menu Démarrer et sur le Bureau ;
+- **Linux** (Debian, Ubuntu…) : double-cliquez sur le paquet `.deb` : Aronde apparaît dans le menu des applications.
 
-Une fois installé : `aronde list`.
+L'app n'est pas encore signée par Apple ni par Microsoft : au premier lancement, macOS demande de confirmer dans Réglages Système → Confidentialité et sécurité (« Ouvrir quand même »), Windows derrière « Informations complémentaires » → « Exécuter quand même ».
 
-### En ligne de commande
+### Pour développer
 
 ```sh
 cargo install --path .
 ```
 
-ou `cargo build --release` puis utiliser `target/release/aronde`.
+ou `cargo build --release` puis utiliser `target/release/aronde`. Sans argument, `cargo run` ouvre la fenêtre.
+
+En développement, `ARONDE_SCREENSHOT=ecran.png ARONDE_SCREEN=home` (ou `read:<cadre>`, `dry:<cadre>`) ouvre un écran, en enregistre l'image et quitte : de quoi vérifier l'interface sans personne devant (versions de développement seulement).
 
 ### Mise à jour automatique
 
-Au lancement (au plus **une fois par jour**, pour ne pas ralentir chaque commande), Aronde consulte les versions publiées. Si une nouvelle version existe, il annonce la mise à jour, télécharge l'archive de sa plateforme, **vérifie sa somme SHA-256**, conserve l'ancien binaire (`aronde.aronde-<horodatage>`) et met le nouveau à sa place — la commande en cours s'exécute toujours, la nouvelle version prend effet au lancement suivant. En cas d'échec réseau ou de somme incorrecte, Aronde continue avec sa version.
+Au lancement (au plus **une fois par jour**, pour ne pas ralentir chaque lancement), Aronde consulte les versions publiées. Si une nouvelle version existe, il le signale (en tête de l'accueil dans l'app), télécharge l'archive de sa plateforme, **vérifie sa somme SHA-256**, conserve l'ancien binaire (`aronde.aronde-<horodatage>`) et met le nouveau à sa place — l'app ou la commande en cours continue, la nouvelle version prend effet au lancement suivant. En cas d'échec réseau ou de somme incorrecte, Aronde continue avec sa version.
 
-Désactivation : `ARONDE_NO_UPDATE=1`. Aucune vérification en développement (binaire sous `target/`). État : `aronde version`.
+Désactivation : `ARONDE_NO_UPDATE=1`. Aucune vérification en développement (binaire sous `target/`). État : « À propos » dans l'app, ou `aronde version`.
 
 ### Cadres métiers
 
-Au premier lancement, Aronde télécharge [aronde-metiers](https://codeberg.org/noesya/aronde-metiers) dans `~/.aronde/metiers`, puis vérifie au plus une fois par jour si la branche `main` a bougé : un nouveau cadre ou une règle corrigée arrive sans nouvelle version du binaire. Pour travailler sur un clone local :
+Au premier lancement, Aronde télécharge [aronde-metiers](https://github.com/noesya/aronde-metiers) dans `~/.aronde/metiers`, puis vérifie au plus une fois par jour si la branche `main` a bougé : un nouveau cadre ou une règle corrigée arrive sans nouvelle version du binaire. Pour travailler sur un clone local :
 
 ```sh
-ARONDE_SOURCES=../aronde-metiers cargo run -- list
+ARONDE_SOURCES=../aronde-metiers cargo run            # l'app
+ARONDE_SOURCES=../aronde-metiers cargo run -- list    # la ligne de commande
 ```
 
 ### Convention de langage
 
-Le **code est en anglais** (moteur Rust, clés des fichiers TOML, variables `{{…}}`, commandes du CLI : `list`, `read`, `check`, `install`, `version`, `help`) ; la **documentation est en français** (LISEZMOI, spécification, valeurs pédagogiques des recettes).
+Le **code est en anglais** (moteur Rust, clés des fichiers TOML, variables `{{…}}`, commandes du CLI : `list`, `read`, `check`, `install`, `version`, `help`) ; la **documentation est en français** (LISEZMOI, spécification, valeurs pédagogiques des recettes), comme **tout ce que voit l'utilisateur** (fenêtre, messages du moteur).
 
 ## Utilisation
 
+Ouvrez l'app : elle présente les métiers en cartes, avec leur état sur votre machine (« À installer », « Installé », « Outil manquant » quand l'outil n'est pas installé ou pas ouvert). « Découvrir » affiche la fiche du métier ; « Installer » déroule les étapes ; « Voir ce qui serait fait, sans rien modifier » fait une simulation.
+
+En ligne de commande (dans un terminal ; sous macOS, le programme est `/Applications/Aronde.app/Contents/MacOS/aronde`) :
+
 ```text
+aronde                            ouvrir l'app
 aronde list                       cadres métiers disponibles
 aronde read <cadre>               fiche pédagogique du cadre (LISEZMOI)
 aronde check [<cadre>]            état, étape par étape
@@ -61,16 +71,9 @@ aronde install <cadre>            installer et configurer
 aronde version                    version, plateforme, état de la mise à jour
 ```
 
-## Cadres livrés
+## Métiers
 
-| Cadre | Outil | Ce qu'Aronde met en place |
-|---|---|---|
-| `strategie` | AnythingLLM (local) | par l'API locale : un espace avec une consigne et quatre méthodes en documents (cadrer, signaux faibles, scénarios, feuille de route) |
-| `code` | OpenCode | règles NIG, RGAA, RGESN, Opquast, OWASP chargées via la clé `instructions` ; Scaleway déclaré en fusionnant `opencode.json` sans perdre l'existant ni l'ordre des clés |
-
-(État d'`aronde-metiers` à la séparation des dépôts ; la liste à jour est dans ce dépôt, ou via `aronde list`.)
-
-Fiches pédagogiques : `aronde read strategie`, `aronde read code`.
+Les métiers disponibles, leurs fiches et leurs recettes sont décrits dans le dépôt [aronde-metiers](https://github.com/noesya/aronde-metiers), et présentés dans l'app.
 
 ## Ce que garantit le moteur
 
@@ -89,21 +92,25 @@ Fiches pédagogiques : `aronde read strategie`, `aronde read code`.
 ## Structure
 
 ```
-src/                    moteur Rust (catalog.rs : copie locale d'aronde-metiers)
-installer/              installateurs humains embarqués dans les paquets
+src/                    moteur Rust (gui.rs : la fenêtre ; ui.rs : ce que le moteur
+                        attend de la fenêtre ou du terminal ; forge.rs : adresses GitHub ;
+                        catalog.rs : copie locale d'aronde-metiers)
+installer/              Info.plist (macOS), raccourci .desktop (Linux),
+                        installateur Windows, LISEZMOI embarqués dans les paquets
 scripts/release.sh      construction et publication des versions, en local
+scripts/package-macos.sh  Aronde.app et son DMG
 docs/specification.md   spécification des formats et du moteur
 assets/                 logo, icône, marque
 ```
 
-Recettes et cadres : dépôt [aronde-metiers](https://codeberg.org/noesya/aronde-metiers).
+Recettes et cadres : dépôt [aronde-metiers](https://github.com/noesya/aronde-metiers).
 
 ## Publier une version
 
 Tout se fait en local, depuis un Mac (pas de CI hébergée). Une fois pour toutes :
 
 ```sh
-brew install rustup zig dpkg && rustup-init -y
+brew install rustup zig dpkg gh && rustup-init -y
 cargo install --locked cargo-zigbuild
 ```
 
@@ -113,16 +120,16 @@ Puis, à chaque version : mettre à jour `version` dans `Cargo.toml`, committer,
 scripts/release.sh
 ```
 
-construit et teste, puis range dans `dist/` les DMG Silicone et Intel, le ZIP Windows avec installateur, les `.deb` amd64 et arm64, les archives binaires (lues par la mise à jour automatique) et `checksums.txt`. Pour publier : créer et pousser l'étiquette `vX.Y.Z`, puis
+construit et teste, puis range dans `dist/` les DMG puce Apple et Intel (avec `Aronde.app` et son icône), le ZIP Windows avec son installateur et son icône, les `.deb` amd64 et arm64 (avec entrée de menu), les archives binaires (lues par la mise à jour automatique) et `checksums.txt`. Pour publier : créer et pousser l'étiquette `vX.Y.Z`, puis
 
 ```sh
-CODEBERG_TOKEN=… scripts/release.sh --publish
+scripts/release.sh --publish
 ```
 
-qui crée la version sur Codeberg et y dépose tous les fichiers. Le code Linux et Windows est compilé par compilation croisée mais n'est testé que sur macOS : voir [`DEPENDANCES.md`](DEPENDANCES.md).
+qui crée la version sur GitHub (avec le GitHub CLI, `gh auth login` une fois) et y dépose tous les fichiers. Le code Linux et Windows est compilé par compilation croisée mais n'est testé que sur macOS : voir [`DEPENDANCES.md`](DEPENDANCES.md).
 
 ## Licences
 
 - **Code** : EUPL-1.2 ([LICENSE](LICENSE))
 - **Contenus des cadres** (dépôt aronde-metiers) : CC BY-SA 4.0
-- **Fonte de marque** : Aspekta (Ivo Dolenc), SIL OFL-1.1
+- **Fonte de marque** : Aspekta (Ivo Dolenc), SIL OFL-1.1, embarquée dans l'app (`assets/fonts/`)

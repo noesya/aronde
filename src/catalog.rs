@@ -20,10 +20,8 @@ use serde_json::Value;
 use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
-const FORGE: &str = "https://codeberg.org";
-const REPO: &str = "noesya/aronde-metiers";
+use crate::forge::{API, FRAMEWORKS as REPO, URL as FORGE};
 const BRANCH: &str = "main";
 const COMMIT_FILE: &str = ".aronde-commit";
 
@@ -51,33 +49,40 @@ pub fn local_commit() -> Option<String> {
         .filter(|commit| !commit.is_empty())
 }
 
-/// Runs at the start of every command (except help). Silent when all
-/// is well; never interrupts the requested command.
-pub fn sync_at_startup() {
+/// Address of the frameworks' repository, for messages.
+pub fn origin() -> String {
+    format!("{FORGE}/{REPO}")
+}
+
+/// Runs at startup. Returns what is worth telling the user (empty when
+/// all is well); never interrupts what follows.
+pub fn sync_at_startup() -> Vec<String> {
+    let mut notices = Vec::new();
     if crate::sources::override_folder().is_some() {
-        return;
+        return notices;
     }
     let present = present();
     if present && (crate::update::disabled() || checked_today()) {
-        return;
+        return notices;
     }
     if present {
         // Offline, a check per day at most: no command is slowed down.
         record_check();
-    } else {
-        eprintln!("Downloading the business frameworks ({FORGE}/{REPO})…");
     }
     let latest = match latest_commit() {
         Ok(commit) => commit,
         Err(error) => {
             if !present {
-                eprintln!("Cannot download the business frameworks: {error}.");
+                notices.push(format!(
+                    "Impossible de télécharger les métiers ({}) : {error}. Vérifiez la connexion à Internet et relancez Aronde.",
+                    origin()
+                ));
             }
-            return; // without a copy, retried on the next launch
+            return notices; // without a copy, retried on the next launch
         }
     };
     if present && local_commit().as_deref() == Some(latest.as_str()) {
-        return;
+        return notices;
     }
 
     let journal = Journal::open();
@@ -85,9 +90,9 @@ pub fn sync_at_startup() {
         Ok(()) => {
             let short = &latest[..latest.len().min(10)];
             if present {
-                eprintln!("Business frameworks updated ({short}).");
+                notices.push(format!("Métiers mis à jour ({short})."));
             } else {
-                eprintln!("Business frameworks ready ({short}), in {}.", folder().display());
+                notices.push(format!("Métiers téléchargés ({short}), dans {}.", folder().display()));
             }
             journal.event(
                 "aronde",
@@ -97,7 +102,7 @@ pub fn sync_at_startup() {
             );
         }
         Err(error) => {
-            eprintln!("Business frameworks not updated: {error}.");
+            notices.push(format!("Métiers non mis à jour : {error}."));
             journal.event(
                 "aronde",
                 "frameworks",
@@ -106,21 +111,22 @@ pub fn sync_at_startup() {
             );
         }
     }
+    notices
 }
 
-/// What `aronde version` displays about the frameworks.
-pub fn show() {
+/// Where the frameworks come from, for `aronde version` and the window.
+pub fn describe() -> String {
     if let Some(path) = crate::sources::override_folder() {
-        println!("Business frameworks: {} (ARONDE_SOURCES).", path.display());
-        return;
+        return format!("Métiers : {} (ARONDE_SOURCES).", path.display());
     }
     match local_commit() {
-        Some(commit) if present() => println!(
-            "Business frameworks: {}, {REPO} at {}.",
+        Some(commit) if present() => format!(
+            "Métiers : {}, version {} de {}.",
             folder().display(),
-            &commit[..commit.len().min(10)]
+            &commit[..commit.len().min(10)],
+            origin()
         ),
-        _ => println!("Business frameworks: not downloaded yet ({FORGE}/{REPO})."),
+        _ => format!("Métiers : pas encore téléchargés ({}).", origin()),
     }
 }
 
@@ -144,25 +150,25 @@ fn record_check() {
     let _ = fs::write(state_file(), today());
 }
 
-/// Last commit of the branch (Forgejo API, "commit.id" field).
+/// Last commit of the branch (GitHub API, "commit.sha" field).
 fn latest_commit() -> Result<String, String> {
     let response = send_request(
-        &format!("{FORGE}/api/v1/repos/{REPO}/branches/{BRANCH}"),
+        &format!("{API}/repos/{REPO}/branches/{BRANCH}"),
         "GET",
-        &["Accept: application/json".to_string()],
+        &["Accept: application/vnd.github+json".to_string()],
         None,
     )?;
     let value: Value =
-        serde_json::from_str(&response).map_err(|_| "unreadable Codeberg response".to_string())?;
+        serde_json::from_str(&response).map_err(|_| "unreadable response from the forge".to_string())?;
     let commit = value
-        .pointer("/commit/id")
+        .pointer("/commit/sha")
         .and_then(|id| id.as_str())
         .unwrap_or_default()
         .to_string();
     if commit.len() >= 7 && commit.chars().all(|c| c.is_ascii_hexdigit()) {
         Ok(commit)
     } else {
-        Err("no commit in the Codeberg response".into())
+        Err("no commit in the response from the forge".into())
     }
 }
 
@@ -198,7 +204,7 @@ fn install_from(url: &str, commit: &str, base: &Path) -> Result<(), String> {
 
 /// tar is shipped with macOS, Linux and Windows 10+.
 fn unpack(archive: &Path, destination: &Path) -> Result<(), String> {
-    let status = Command::new("tar")
+    let status = crate::process::command("tar")
         .arg("-xzf")
         .arg(archive)
         .arg("-C")

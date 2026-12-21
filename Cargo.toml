@@ -5,11 +5,11 @@
 name = "aronde"
 version = "0.1.0"
 edition = "2021"
-rust-version = "1.70"
+rust-version = "1.95"
 license = "EUPL-1.2"
 description = "Installe, configure et vérifie des outils d'IA souverains (locaux d'abord, repli sur un cloud souverain), cadre métier par cadre métier."
-keywords = ["ia", "souverainete", "cli", "local-first", "scaleway"]
-categories = ["command-line-utilities"]
+keywords = ["ia", "souverainete", "gui", "local-first", "scaleway"]
+categories = ["gui", "command-line-utilities"]
 
 [dependencies]
 # Lecture des recettes et des cadres (format TOML) — voir DEPENDANCES.md.
@@ -17,6 +17,9 @@ serde = { version = "1", features = ["derive"] }
 toml = "0.8"
 # Fusion de fichiers JSON (opencode.json) en conservant l'ordre des clés.
 serde_json = { version = "1", features = ["preserve_order"] }
+# Fenêtre de l'app (egui, 100 % Rust) et affichage des fiches LISEZMOI.
+eframe = "0.38"
+egui_commonmark = { version = "0.27", default-features = false, features = ["pulldown_cmark"] }
 
 [profile.release]
 lto = true

@@ -46,11 +46,11 @@ pub fn read(account: &str) -> Result<String, String> {
             .map_err(|_| format!("no key '{account}' in the system keychain"));
     }
     let output = if cfg!(target_os = "macos") {
-        Command::new("security")
+        crate::process::command("security")
             .args(["find-generic-password", "-s", SERVICE, "-a", account, "-w"])
             .output()
     } else {
-        Command::new("secret-tool")
+        crate::process::command("secret-tool")
             .args(["lookup", SERVICE, account])
             .output()
     };
@@ -99,7 +99,7 @@ pub fn store(account: &str, value: &str) -> Result<(), String> {
         // -i: the command comes on standard input (closed afterwards,
         // otherwise security waits forever for the stream to end), so
         // the value never shows up in the process list.
-        let mut child = Command::new("security")
+        let mut child = crate::process::command("security")
             .arg("-i")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -122,7 +122,7 @@ pub fn store(account: &str, value: &str) -> Result<(), String> {
             ));
         }
     } else {
-        let mut child = Command::new("secret-tool")
+        let mut child = crate::process::command("secret-tool")
             .args([
                 "store",
                 "--label",
@@ -162,7 +162,7 @@ pub fn store(account: &str, value: &str) -> Result<(), String> {
 /// the value is simply read from standard input.
 pub fn prompt(label: &str) -> Result<String, String> {
     eprintln!("{label}");
-    eprint!("Key (masked input, nothing will be displayed): ");
+    eprint!("Clé (saisie masquée, rien ne s'affichera) : ");
     let _ = io::stderr().flush();
 
     if cfg!(target_os = "windows") {
@@ -185,10 +185,10 @@ while ($true) {\n\
 }\n\
 [Console]::Out.Write($b.ToString())";
         let value = powershell_stdin(script)
-            .map_err(|_| "empty input, nothing was stored".to_string())?;
+            .map_err(|_| "saisie vide, rien n'a été enregistré".to_string())?;
         eprintln!();
         if value.trim().is_empty() {
-            Err("empty input, nothing was stored".into())
+            Err("saisie vide, rien n'a été enregistré".into())
         } else {
             Ok(value)
         }
@@ -211,7 +211,7 @@ while ($true) {\n\
 
         let value = line.trim().to_string();
         if value.is_empty() {
-            Err("empty input, nothing was stored".into())
+            Err("saisie vide, rien n'a été enregistré".into())
         } else {
             Ok(value)
         }
@@ -222,7 +222,7 @@ while ($true) {\n\
 /// (`powershell -Command -`) and returns its standard output: the
 /// value never appears in the process list.
 fn powershell_stdin(script: &str) -> Result<String, String> {
-    let mut child = Command::new("powershell")
+    let mut child = crate::process::command("powershell")
         .args(["-NoProfile", "-NonInteractive", "-Command", "-"])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())

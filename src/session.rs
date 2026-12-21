@@ -12,6 +12,7 @@
 //!   nothing leaks into the process list.
 
 use crate::keychain;
+use crate::ui::{Tone, Ui};
 use crate::journal::{self, Journal};
 use crate::merge;
 use crate::recipe::{Action, Extract, Framework, Recipe, Check};
@@ -19,9 +20,10 @@ use crate::sources::Sources;
 use crate::substitution::{self, Context, home_dir};
 use serde_json::Value;
 use std::fs;
-use std::io::{self, Write};
+use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
+use std::sync::Arc;
 
 /// Current system: "macos", "linux" or "windows".
 pub fn current_system() -> &'static str {
@@ -65,24 +67,22 @@ pub struct Session {
     loaded: Loaded,
     journal: Journal,
     dry_run: bool,
+    ui: Arc<dyn Ui>,
 }
 
 impl Session {
-    pub fn new(loaded: Loaded, dry_run: bool) -> Session {
+    pub fn new(loaded: Loaded, dry_run: bool, ui: Arc<dyn Ui>) -> Session {
         Session {
             journal: Journal::open(),
             loaded,
             dry_run,
+            ui,
         }
     }
 
     /// Logs an event (interruptions, skips, engine messages).
     pub fn note(&self, text: &str, ctx: &Context) {
         self.log(text, ctx);
-    }
-
-    pub fn framework(&self) -> &Framework {
-        &self.loaded.framework
     }
 
     pub fn recipe(&self) -> &Recipe {
@@ -171,7 +171,7 @@ impl Session {
                         return Ok(Conclusion::AlreadyConform);
                     }
                     if let Some(copy) = self.backup(&path) {
-                        println!("  ⤷ backup: {copy}");
+                        self.ui.line(Tone::Info, &format!("Copie de sauvegarde : {copy}"));
                     }
                 }
                 fs::write(&path, content)
@@ -182,10 +182,10 @@ impl Session {
             Action::Command { command, command_windows } => {
                 let model = effective_command(command, command_windows.as_deref());
                 let command = substitution::substitute(&model, ctx)?;
-                if run_command(&command, ctx, false)? {
+                if run_command(&command, ctx, Some(self.ui.as_ref()))? {
                     Ok(Conclusion::Done)
                 } else {
-                    Err(format!("command failed: {}", ctx.redact(&command)))
+                    Err(format!("la commande a échoué : {}", ctx.redact(&command)))
                 }
             }
 
@@ -241,7 +241,7 @@ impl Session {
                 }
                 if existing.is_some() {
                     if let Some(copy) = self.backup(&path) {
-                        println!("  ⤷ backup: {copy}");
+                        self.ui.line(Tone::Info, &format!("Copie de sauvegarde : {copy}"));
                     }
                 }
                 let text = serde_json::to_string_pretty(&merged)
@@ -253,19 +253,20 @@ impl Session {
 
             Action::Keychain { account, label } => {
                 if keychain::exists(account) {
-                    println!("  A key '{account}' already exists in the keychain.");
-                    if !confirm("Replace it? (y/N)") {
+                    if !self.ui.confirm(&format!(
+                        "Une clé « {account} » est déjà dans le trousseau. La remplacer ?"
+                    )) {
                         if let Ok(value) = keychain::read(account) {
                             ctx.secrets.insert(account.clone(), value);
                         }
                         return Ok(Conclusion::AlreadyConform);
                     }
-                    let value = keychain::prompt(label)?;
+                    let value = self.ui.secret(label)?;
                     keychain::store(account, &value)?;
                     ctx.secrets.insert(account.clone(), value);
                     return Ok(Conclusion::Done);
                 }
-                let value = keychain::prompt(label)?;
+                let value = self.ui.secret(label)?;
                 keychain::store(account, &value)?;
                 ctx.secrets.insert(account.clone(), value);
                 Ok(Conclusion::Done)
@@ -305,32 +306,57 @@ impl Session {
 /// Runs a shell command: `sh -c` on Unix, `cmd /C` on Windows.
 /// Known secrets are exported through the environment
 /// (`$ARONDE_KEYCHAIN_ACCOUNT` / `%ARONDE_KEYCHAIN_ACCOUNT%`), never as
-/// an argument. `silent`: for checks (answer by exit code alone).
-pub fn run_command(command: &str, ctx: &Context, silent: bool) -> Result<bool, String> {
+/// an argument. Without `out` (checks), the answer is the exit code
+/// alone; with it, every printed line is passed on.
+pub fn run_command(command: &str, ctx: &Context, out: Option<&dyn Ui>) -> Result<bool, String> {
     let mut child;
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
         // Canonical "/S /C "…"" pattern: cmd strips the outer quotes
         // and runs the rest as is.
-        child = Command::new("cmd");
+        child = crate::process::command("cmd");
         child.raw_arg(format!("/S /C \"{}\"", command));
     }
     #[cfg(not(windows))]
     {
-        child = Command::new("sh");
+        child = crate::process::command("sh");
         child.arg("-c").arg(command);
     }
     for (account, value) in &ctx.secrets {
         child.env(keychain::env_var(account), value);
     }
     child.stdin(Stdio::null());
-    if silent {
+    let Some(out) = out else {
         child.stdout(Stdio::null()).stderr(Stdio::null());
-    }
-    match child.status() {
+        return match child.status() {
+            Ok(status) => Ok(status.success()),
+            Err(e) => Err(format!("impossible de lancer la commande : {e}")),
+        };
+    };
+    child.stdout(Stdio::piped()).stderr(Stdio::piped());
+    let mut running = child
+        .spawn()
+        .map_err(|e| format!("impossible de lancer la commande : {e}"))?;
+    let stdout = running.stdout.take();
+    let stderr = running.stderr.take();
+    std::thread::scope(|scope| {
+        if let Some(stderr) = stderr {
+            scope.spawn(move || {
+                for line in BufReader::new(stderr).lines().map_while(Result::ok) {
+                    out.output(&ctx.redact(&line));
+                }
+            });
+        }
+        if let Some(stdout) = stdout {
+            for line in BufReader::new(stdout).lines().map_while(Result::ok) {
+                out.output(&ctx.redact(&line));
+            }
+        }
+    });
+    match running.wait() {
         Ok(status) => Ok(status.success()),
-        Err(e) => Err(format!("cannot run the command: {e}")),
+        Err(e) => Err(format!("impossible de lancer la commande : {e}")),
     }
 }
 
@@ -340,7 +366,7 @@ pub fn evaluate(check: &Check, ctx: &mut Context) -> Result<bool, String> {
         Check::Command { command, command_windows } => {
             let model = effective_command(command, command_windows.as_deref());
             let command = substitution::substitute(&model, ctx)?;
-            run_command(&command, ctx, true)
+            run_command(&command, ctx, None)
         }
         Check::File { path } => {
             let path = substitution::substitute(path, ctx)?;
@@ -392,7 +418,7 @@ pub fn send_request(
     }
     arguments.push(url.into());
 
-    let output = Command::new("curl")
+    let output = crate::process::command("curl")
         .args(&arguments)
         .stdin(Stdio::null())
         .output()
@@ -461,16 +487,4 @@ fn protect(path: &Path) {
 fn protect(_path: &Path) {
     // On Windows, files in the user's home are readable by that user's
     // account only by default; no simple equivalent of mode 600.
-}
-
-/// Asks y/N on standard input; without a terminal or an answer, no.
-fn confirm(question: &str) -> bool {
-    print!("{question} ");
-    let _ = io::stdout().flush();
-    let mut answer = String::new();
-    if io::stdin().read_line(&mut answer).is_err() {
-        return false;
-    }
-    let answer = answer.trim().to_lowercase();
-    answer == "y" || answer == "yes"
 }

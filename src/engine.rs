@@ -17,26 +17,27 @@ use crate::recipe::{Action, Check, Framework, Recipe};
 use crate::session::{self, Conclusion, Loaded, Session, current_system};
 use crate::sources::{self, Sources};
 use crate::substitution::Context;
-use std::io::{self, Write};
+use crate::ui::{Terminal, Tone, Ui};
 use std::process::exit;
+use std::sync::Arc;
 
 // ------------------------------------------------------------------ loading
 
-fn load_framework(sources: &Sources, id: &str) -> Result<(Framework, Recipe), String> {
+pub fn load_framework(sources: &Sources, id: &str) -> Result<(Framework, Recipe), String> {
     if !sources.frameworks().iter().any(|c| c == id) {
-        return Err(format!("unknown framework '{id}' — see: aronde list"));
+        return Err(format!("métier inconnu : « {id} »"));
     }
-    let text = sources.framework(id).map_err(|e| format!("framework '{id}': {e}"))?;
+    let text = sources.framework(id).map_err(|e| format!("métier « {id} » : {e}"))?;
     let framework: Framework =
-        toml::from_str(&text).map_err(|e| format!("framework '{id}' unreadable: {e}"))?;
+        toml::from_str(&text).map_err(|e| format!("métier « {id} » illisible : {e}"))?;
     let text = sources
         .recipe(&framework.tool.id)
-        .map_err(|e| format!("tool '{}': {e}", framework.tool.id))?;
+        .map_err(|e| format!("outil « {} » : {e}", framework.tool.id))?;
     let recipe: Recipe = toml::from_str(&text)
-        .map_err(|e| format!("recipe '{}' unreadable: {e}", framework.tool.id))?;
+        .map_err(|e| format!("recette « {} » illisible : {e}", framework.tool.id))?;
     if recipe.tool != framework.tool.id {
         return Err(format!(
-            "recipe '{}' declares tool '{}', framework expects '{}'",
+            "la recette « {} » décrit l'outil « {} », le métier attend « {} »",
             framework.tool.id, recipe.tool, framework.tool.id
         ));
     }
@@ -56,7 +57,7 @@ fn framework_context(
     for document in &framework.tool.documents {
         let content = sources
             .framework_file(&framework.id, &document.path)
-            .map_err(|e| format!("document '{}' of the framework: {e}", document.path))?;
+            .map_err(|e| format!("document « {} » du métier : {e}", document.path))?;
         let mut item = toml::Table::new();
         item.insert("title".into(), toml::Value::String(document.title.clone()));
         item.insert("path".into(), toml::Value::String(document.path.clone()));
@@ -100,186 +101,163 @@ fn text_value(value: &toml::Value, key: &str) -> Option<String> {
         .map(|s| s.to_string())
 }
 
-// ----------------------------------------------------------------- commands
+// ------------------------------------------------------------ shared logic
 
-pub fn list() {
-    let sources = sources::load();
-    let frameworks = sources.frameworks();
-    if frameworks.is_empty() {
-        println!("No framework available.");
-        println!(
-            "The business frameworks are downloaded at startup from \
-             codeberg.org/noesya/aronde-metiers (network needed once), \
-             or read from ARONDE_SOURCES=<folder>."
-        );
-        return;
+/// What the window and `aronde list` show about a framework.
+pub struct Entry {
+    pub id: String,
+    pub name: String,
+    pub summary: String,
+    pub description: Option<String>,
+    pub license: Option<String>,
+    pub tool_name: String,
+    pub tool_description: Option<String>,
+}
+
+/// Every framework available, readable or not (`Err` carries the
+/// framework id and the reason).
+pub fn entries(sources: &Sources) -> Vec<Result<Entry, (String, String)>> {
+    sources
+        .frameworks()
+        .into_iter()
+        .map(|id| match load_framework(sources, &id) {
+            Ok((framework, recipe)) => Ok(Entry {
+                id: framework.id,
+                name: framework.name,
+                summary: framework.summary,
+                description: framework.description,
+                license: framework.license,
+                tool_name: recipe.name,
+                tool_description: recipe.description,
+            }),
+            Err(e) => Err((id, e)),
+        })
+        .collect()
+}
+
+/// State of a framework on this machine, without modifying anything.
+pub struct Inspection {
+    pub lines: Vec<(Tone, String)>,
+    /// The tool itself is missing (not installed, not started).
+    pub blocked: Option<String>,
+    pub done: usize,
+    pub total: usize,
+}
+
+impl Inspection {
+    pub fn complete(&self) -> bool {
+        self.blocked.is_none() && self.done >= self.total
     }
-    println!("Available frameworks:");
-    println!();
-    for id in frameworks {
-        match load_framework(&sources, &id) {
-            Ok((framework, recipe)) => {
-                println!("  {} — {}", framework.name, framework.summary);
-                println!(
-                    "      tool: {} · guide: aronde read {}",
-                    recipe.name, framework.id
-                );
-                if let Some(license) = &framework.license {
-                    println!("      contents under {license} license");
+}
+
+fn missing_tool(recipe: &Recipe) -> String {
+    format!(
+        "{} n'est pas installé, ou pas ouvert. Installez-le ou ouvrez-le, puis réessayez.",
+        recipe.name
+    )
+}
+
+pub fn inspect(sources: &Sources, id: &str) -> Result<Inspection, String> {
+    let (framework, recipe) = load_framework(sources, id)?;
+    let mut ctx = framework_context(&framework, &recipe, sources)?;
+    let mut result = Inspection { lines: Vec::new(), blocked: None, done: 0, total: 0 };
+
+    if let Some(check) = &recipe.prerequisite {
+        match session::evaluate(check, &mut ctx) {
+            Ok(true) => {}
+            Ok(false) => {
+                result.blocked = Some(missing_tool(&recipe));
+                return Ok(result);
+            }
+            Err(e) => {
+                result.blocked = Some(e);
+                return Ok(result);
+            }
+        }
+    }
+
+    for step in &recipe.steps {
+        if !applies_here(&step.only_if) {
+            result
+                .lines
+                .push((Tone::Skipped, format!("{} : ne concerne pas ce système", step.id)));
+            continue;
+        }
+        if step.action.is_none() {
+            result
+                .lines
+                .push((Tone::Info, format!("{} : étape d'information", step.id)));
+            continue;
+        }
+        if let Some(list) = &step.for_each {
+            // Loop step: the check runs per element.
+            let items = ctx
+                .params
+                .get(list)
+                .and_then(|v| v.as_array())
+                .cloned()
+                .unwrap_or_default();
+            for item in items {
+                let mut item_context = ctx.with_item(&item);
+                let title = item_title(&item);
+                result.total += 1;
+                let done_already = match &step.already {
+                    Some(check) => {
+                        matches!(session::evaluate(check, &mut item_context), Ok(true))
+                    }
+                    None => false,
+                };
+                if done_already {
+                    result.done += 1;
+                    result
+                        .lines
+                        .push((Tone::Same, format!("{} — « {title} » : déjà fait", step.id)));
+                } else {
+                    result
+                        .lines
+                        .push((Tone::Todo, format!("{} — « {title} » : à faire", step.id)));
                 }
-                println!("      install: aronde install {}", framework.id);
-                println!();
             }
-            Err(e) => {
-                println!("  {id} — unreadable: {e}");
-                println!();
-            }
+            continue;
         }
-    }
-}
-
-pub fn read(id: &str) {
-    let sources = sources::load();
-    if !sources.frameworks().iter().any(|c| c == id) {
-        eprintln!("Unknown framework '{id}' — see: aronde list");
-        exit(2);
-    }
-    match sources.readme(id) {
-        Ok(text) => print!("{text}"),
-        Err(e) => {
-            eprintln!("{e}");
-            exit(1);
-        }
-    }
-}
-
-pub fn check(id: Option<&str>) {
-    let sources = sources::load();
-    let frameworks: Vec<String> = match id {
-        Some(id) => {
-            if !sources.frameworks().iter().any(|c| c == id) {
-                eprintln!("Unknown framework '{id}' — see: aronde list");
-                exit(2);
-            }
-            vec![id.to_string()]
-        }
-        None => sources.frameworks(),
-    };
-    let mut all_done = true;
-    for id in frameworks {
-        let (framework, recipe) = match load_framework(&sources, &id) {
-            Ok(x) => x,
-            Err(e) => {
-                eprintln!("{e}");
-                exit(1);
-            }
-        };
-        let mut ctx = match framework_context(&framework, &recipe, &sources) {
-            Ok(x) => x,
-            Err(e) => {
-                eprintln!("{e}");
-                exit(1);
-            }
-        };
-        println!("Framework '{}' — tool: {}", framework.name, recipe.name);
-
-        let mut blocking = false;
-        if let Some(check) = &recipe.prerequisite {
+        result.total += 1;
+        if let Some(check) = &step.prerequisite {
             match session::evaluate(check, &mut ctx) {
                 Ok(true) => {}
                 Ok(false) => {
-                    println!(
-                        "  ✗ Tool prerequisite not met — install or start {} first.",
-                        recipe.name
-                    );
-                    blocking = true;
+                    result
+                        .lines
+                        .push((Tone::Problem, format!("{} : prérequis manquant", step.id)));
+                    continue;
                 }
                 Err(e) => {
-                    println!("  ✗ {e}");
-                    blocking = true;
+                    result.lines.push((Tone::Problem, format!("{} : {e}", step.id)));
+                    continue;
                 }
             }
         }
-
-        let (mut done, mut total) = (0usize, 0usize);
-        if !blocking {
-            for step in &recipe.steps {
-                if !applies_here(&step.only_if) {
-                    println!("  — {}: not applicable on this system", step.id);
-                    continue;
+        match &step.already {
+            Some(check) => match session::evaluate(check, &mut ctx) {
+                Ok(true) => {
+                    result.done += 1;
+                    result.lines.push((Tone::Same, format!("{} : déjà fait", step.id)));
                 }
-                if step.action.is_none() {
-                    println!("  · {}: informational step", step.id);
-                    continue;
-                }
-                if let Some(list) = &step.for_each {
-                    // Loop step: the check runs per element.
-                    let items = ctx
-                        .params
-                        .get(list)
-                        .and_then(|v| v.as_array())
-                        .cloned()
-                        .unwrap_or_default();
-                    for item in items {
-                        let mut item_context = ctx.with_item(&item);
-                        let title = text_value(&item, "title")
-                            .or_else(|| text_value(&item, "path"))
-                            .unwrap_or_else(|| "element".into());
-                        total += 1;
-                        let done_already = match &step.already {
-                            Some(check) => {
-                                matches!(session::evaluate(check, &mut item_context), Ok(true))
-                            }
-                            None => false,
-                        };
-                        if done_already {
-                            done += 1;
-                            println!("  ✓ {} — '{title}': already done", step.id);
-                        } else {
-                            println!("  • {} — '{title}': to do", step.id);
-                        }
-                    }
-                    continue;
-                }
-                total += 1;
-                if let Some(check) = &step.prerequisite {
-                    match session::evaluate(check, &mut ctx) {
-                        Ok(true) => {}
-                        Ok(false) => {
-                            println!("  ! {}: missing prerequisite", step.id);
-                            continue;
-                        }
-                        Err(e) => {
-                            println!("  ? {}: {e}", step.id);
-                            continue;
-                        }
-                    }
-                }
-                match &step.already {
-                    Some(check) => match session::evaluate(check, &mut ctx) {
-                        Ok(true) => {
-                            done += 1;
-                            println!("  ✓ {}: already done", step.id);
-                        }
-                        Ok(false) => println!("  • {}: to do", step.id),
-                        Err(e) => println!("  ? {}: {e}", step.id),
-                    },
-                    None => println!("  • {}: to do (verified at install time)", step.id),
-                }
-            }
+                Ok(false) => result.lines.push((Tone::Todo, format!("{} : à faire", step.id))),
+                Err(e) => result.lines.push((Tone::Problem, format!("{} : {e}", step.id))),
+            },
+            None => result.lines.push((
+                Tone::Todo,
+                format!("{} : à faire (vérifié pendant l'installation)", step.id),
+            )),
         }
+    }
+    Ok(result)
+}
 
-        if blocking || done < total {
-            all_done = false;
-            println!("  → remaining: aronde install {}", framework.id);
-        } else {
-            println!("  → complete: nothing to install.");
-        }
-        println!();
-    }
-    if !all_done {
-        exit(1);
-    }
+fn item_title(item: &toml::Value) -> String {
+    text_value(item, "title")
+        .or_else(|| text_value(item, "path"))
+        .unwrap_or_else(|| "élément".into())
 }
 
 fn applies_here(only_if: &Option<String>) -> bool {
@@ -289,138 +267,85 @@ fn applies_here(only_if: &Option<String>) -> bool {
     }
 }
 
-pub fn install(id: &str, dry_run: bool, yes: bool) {
-    let sources = sources::load();
-    let (framework, recipe) = match load_framework(&sources, id) {
-        Ok(x) => x,
-        Err(e) => {
-            eprintln!("{e}");
-            exit(1);
-        }
-    };
-    let mut ctx = match framework_context(&framework, &recipe, &sources) {
-        Ok(x) => x,
-        Err(e) => {
-            eprintln!("{e}");
-            exit(1);
-        }
-    };
-    let session = Session::new(Loaded { sources, framework, recipe }, dry_run);
-    let framework = session.framework();
-    let recipe = session.recipe();
+pub enum Ending {
+    /// Every step went through (or was already in place).
+    Complete,
+    /// Dry run: nothing was modified.
+    Simulated,
+    /// The tool is missing: nothing was attempted.
+    Blocked(String),
+    /// A step failed: what follows was not attempted.
+    Interrupted,
+}
 
-    println!("Framework '{}' — tool: {}", framework.name, recipe.name);
-    if let Some(description) = &recipe.description {
-        println!("Tool: {description}");
-    }
-    if let Some(description) = &framework.description {
-        println!("{description}");
-    }
-    println!("Guide, before acting: aronde read {}", framework.id);
-    println!();
+pub struct Report {
+    pub ending: Ending,
+    pub done: usize,
+    pub already: usize,
+    pub skipped: usize,
+}
+
+/// Installs a framework, step by step, through `ui`.
+pub fn install(sources: Sources, id: &str, dry_run: bool, ui: Arc<dyn Ui>) -> Result<Report, String> {
+    let (framework, recipe) = load_framework(&sources, id)?;
+    let mut ctx = framework_context(&framework, &recipe, &sources)?;
+    let session = Session::new(Loaded { sources, framework, recipe }, dry_run, ui.clone());
+    let recipe = session.recipe();
+    let mut report = Report { ending: Ending::Complete, done: 0, already: 0, skipped: 0 };
 
     if let Some(check) = &recipe.prerequisite {
-        match session::evaluate(check, &mut ctx) {
-            Ok(true) => {}
-            Ok(false) => {
-                println!("✗ Tool prerequisite not met — nothing was attempted.");
-                println!("  Install or start {} first, then run again.", recipe.name);
-                session.note("global prerequisite not met — nothing was attempted", &ctx);
-                exit(1);
-            }
-            Err(e) => {
-                println!("✗ {e} — nothing was attempted.");
-                session.note(&format!("global prerequisite: {e}"), &ctx);
-                exit(1);
-            }
+        let problem = match session::evaluate(check, &mut ctx) {
+            Ok(true) => None,
+            Ok(false) => Some(missing_tool(recipe)),
+            Err(e) => Some(e),
+        };
+        if let Some(problem) = problem {
+            session.note(&format!("global prerequisite not met: {problem} — nothing was attempted"), &ctx);
+            report.ending = Ending::Blocked(problem);
+            return Ok(report);
         }
     }
 
-    if !dry_run && !yes {
-        print!("Apply these {} steps (y/N)? ", recipe.steps.len());
-        let _ = io::stdout().flush();
-        let mut answer = String::new();
-        let _ = io::stdin().read_line(&mut answer);
-        let answer = answer.trim().to_lowercase();
-        if !matches!(answer.as_str(), "y" | "yes") {
-            println!("Cancelled — nothing was modified.");
-            println!(
-                "Status: aronde check {} · guide: aronde read {}",
-                framework.id, framework.id
-            );
-            return;
-        }
-    }
-
-    let mut done = 0usize;
-    let mut already_done = 0usize;
-    let mut skipped = 0usize;
-    let mut errors = 0usize;
     let mut interrupted = false;
-
     for step in &recipe.steps {
-        println!();
-        println!("— {}", step.explanation);
+        ui.step(&step.explanation);
 
         if let Some(system) = &step.only_if {
             if system != current_system() {
-                println!("  (not applicable here: {system} only, skipped)");
-                session.note(
-                    &format!("step '{}' not applicable ({system})", step.id),
-                    &ctx,
-                );
-                skipped += 1;
+                ui.line(Tone::Skipped, &format!("Ne concerne pas ce système ({system} seulement)."));
+                session.note(&format!("step '{}' not applicable ({system})", step.id), &ctx);
+                report.skipped += 1;
                 continue;
             }
         }
 
         if let Some(check) = &step.prerequisite {
-            match session::evaluate(check, &mut ctx) {
-                Ok(true) => {}
-                Ok(false) => {
-                    println!("  ✗ Prerequisite not met — install interrupted, nothing further is attempted.");
-                    session.note(
-                        &format!("step '{}': prerequisite not met — interruption", step.id),
-                        &ctx,
-                    );
-                    errors += 1;
-                    interrupted = true;
-                    break;
-                }
-                Err(e) => {
-                    println!("  ✗ {e} — install interrupted.");
-                    session.note(
-                        &format!("step '{}': {e} — interruption", step.id),
-                        &ctx,
-                    );
-                    errors += 1;
-                    interrupted = true;
-                    break;
-                }
+            let problem = match session::evaluate(check, &mut ctx) {
+                Ok(true) => None,
+                Ok(false) => Some("Prérequis manquant".to_string()),
+                Err(e) => Some(e),
+            };
+            if let Some(problem) = problem {
+                ui.line(Tone::Problem, &format!("{problem} : l'installation s'arrête ici."));
+                session.note(&format!("step '{}': {problem} — interruption", step.id), &ctx);
+                interrupted = true;
+                break;
             }
         }
 
-        let step_already = if step.for_each.is_some() {
-            None
-        } else {
-            step.already.as_ref()
-        };
+        let step_already = if step.for_each.is_some() { None } else { step.already.as_ref() };
         if let Some(check) = step_already {
             match session::evaluate(check, &mut ctx) {
                 Ok(true) => {
-                    println!("  ✓ Already done — nothing to redo.");
+                    ui.line(Tone::Same, "Déjà fait, rien à refaire.");
                     session.note(&format!("step '{}' already done — skipped", step.id), &ctx);
-                    already_done += 1;
+                    report.already += 1;
                     continue;
                 }
                 Ok(false) => {}
                 Err(e) => {
-                    println!("  ✗ {e} — install interrupted.");
-                    session.note(
-                        &format!("step '{}': {e} — interruption", step.id),
-                        &ctx,
-                    );
-                    errors += 1;
+                    ui.line(Tone::Problem, &format!("{e} : l'installation s'arrête ici."));
+                    session.note(&format!("step '{}': {e} — interruption", step.id), &ctx);
                     interrupted = true;
                     break;
                 }
@@ -428,58 +353,50 @@ pub fn install(id: &str, dry_run: bool, yes: bool) {
         }
 
         let Some(action) = &step.action else {
-            println!("  (informational step — nothing to run)");
+            ui.line(Tone::Skipped, "Étape d'information, rien à lancer.");
             session.note(&format!("step '{}' informational", step.id), &ctx);
-            skipped += 1;
+            report.skipped += 1;
             continue;
         };
 
         match &step.for_each {
             Some(list) => {
-                let items = ctx.params.get(list).and_then(|v| v.as_array()).cloned();
-                let Some(items) = items else {
-                    println!("  ✗ list '{list}' missing from the framework parameters — interruption.");
-                    session.note(
-                        &format!("step '{}': list '{list}' missing", step.id),
-                        &ctx,
+                let Some(items) = ctx.params.get(list).and_then(|v| v.as_array()).cloned() else {
+                    ui.line(
+                        Tone::Problem,
+                        &format!("La liste « {list} » manque dans le métier : l'installation s'arrête ici."),
                     );
-                    errors += 1;
+                    session.note(&format!("step '{}': list '{list}' missing", step.id), &ctx);
                     interrupted = true;
                     break;
                 };
                 if items.is_empty() {
-                    println!("  (no element in '{list}' — nothing to do)");
-                    session.note(
-                        &format!("step '{}': list '{list}' empty", step.id),
-                        &ctx,
-                    );
-                    skipped += 1;
+                    ui.line(Tone::Skipped, "Rien à faire : la liste est vide.");
+                    session.note(&format!("step '{}': list '{list}' empty", step.id), &ctx);
+                    report.skipped += 1;
                     continue;
                 }
                 for item in items {
                     let mut item_context = ctx.with_item(&item);
-                    let title = text_value(&item, "title")
-                        .or_else(|| text_value(&item, "path"))
-                        .unwrap_or_else(|| "element".into());
+                    let title = item_title(&item);
                     if let Some(check) = &step.already {
                         match session::evaluate(check, &mut item_context) {
                             Ok(true) => {
-                                println!("  ✓ '{title}': already done");
+                                ui.line(Tone::Same, &format!("« {title} » : déjà fait."));
                                 session.note(
                                     &format!("step '{}' — '{title}' already done", step.id),
                                     &item_context,
                                 );
-                                already_done += 1;
+                                report.already += 1;
                                 continue;
                             }
                             Ok(false) => {}
                             Err(e) => {
-                                println!("  ✗ '{title}': {e} — interruption.");
+                                ui.line(Tone::Problem, &format!("« {title} » : {e}"));
                                 session.note(
                                     &format!("step '{}' — '{title}': {e} — interruption", step.id),
                                     &item_context,
                                 );
-                                errors += 1;
                                 interrupted = true;
                                 break;
                             }
@@ -487,23 +404,22 @@ pub fn install(id: &str, dry_run: bool, yes: bool) {
                     }
                     match session.run(&step.id, action, &mut item_context) {
                         Ok(Conclusion::Done) => {
-                            println!("  ✓ '{title}': done.");
-                            done += 1;
+                            ui.line(Tone::Done, &format!("« {title} » : fait."));
+                            report.done += 1;
                         }
                         Ok(Conclusion::AlreadyConform) => {
-                            println!("  = '{title}': already conform, nothing to do.");
-                            already_done += 1;
+                            ui.line(Tone::Same, &format!("« {title} » : déjà conforme."));
+                            report.already += 1;
                         }
                         Ok(Conclusion::Simulated) => {
-                            println!("  ~ '{title}': simulated.");
+                            ui.line(Tone::Simulated, &format!("« {title} » : simulé."));
                         }
                         Err(e) => {
-                            println!("  ✗ '{title}': {e} — interruption.");
+                            ui.line(Tone::Problem, &format!("« {title} » : {e}"));
                             session.note(
                                 &format!("step '{}' — '{title}': {e} — interruption", step.id),
                                 &item_context,
                             );
-                            errors += 1;
                             interrupted = true;
                             break;
                         }
@@ -515,20 +431,19 @@ pub fn install(id: &str, dry_run: bool, yes: bool) {
             }
             None => match session.run(&step.id, action, &mut ctx) {
                 Ok(Conclusion::Done) => {
-                    println!("  ✓ Done.");
-                    done += 1;
+                    ui.line(Tone::Done, "Fait.");
+                    report.done += 1;
                 }
                 Ok(Conclusion::AlreadyConform) => {
-                    println!("  = Already conform, nothing to do.");
-                    already_done += 1;
+                    ui.line(Tone::Same, "Déjà conforme, rien à faire.");
+                    report.already += 1;
                 }
                 Ok(Conclusion::Simulated) => {
-                    println!("  ~ Simulated — no real modification.");
+                    ui.line(Tone::Simulated, "Simulé : rien n'a été modifié.");
                 }
                 Err(e) => {
-                    println!("  ✗ {e} — install interrupted.");
+                    ui.line(Tone::Problem, &format!("{e} : l'installation s'arrête ici."));
                     session.note(&format!("step '{}': {e} — interruption", step.id), &ctx);
-                    errors += 1;
                     interrupted = true;
                     break;
                 }
@@ -536,32 +451,148 @@ pub fn install(id: &str, dry_run: bool, yes: bool) {
         }
     }
 
+    report.ending = if interrupted {
+        Ending::Interrupted
+    } else if dry_run {
+        Ending::Simulated
+    } else {
+        Ending::Complete
+    };
+    Ok(report)
+}
+
+/// One sentence summing up a report, for the terminal and the window.
+pub fn conclusion(report: &Report, name: &str) -> String {
+    let counts = format!(
+        "{} action(s) faite(s), {} déjà en place, {} sautée(s)",
+        report.done, report.already, report.skipped
+    );
+    match &report.ending {
+        Ending::Complete => format!("« {name} » est prêt : {counts}. Relancer ne refera rien."),
+        Ending::Simulated => "Simulation terminée : rien n'a été modifié.".to_string(),
+        Ending::Blocked(problem) => format!("Rien n'a été tenté. {problem}"),
+        Ending::Interrupted => format!(
+            "« {name} » est incomplet : {counts}. Corrigez le problème signalé et relancez : l'installation reprendra là où elle s'est arrêtée."
+        ),
+    }
+}
+
+// --------------------------------------------------------- command line
+
+fn fail(message: &str) -> ! {
+    eprintln!("{message}");
+    exit(1);
+}
+
+pub fn list() {
+    let sources = sources::load();
+    let entries = entries(&sources);
+    if entries.is_empty() {
+        println!("Aucun métier disponible.");
+        println!(
+            "Les métiers se téléchargent au lancement depuis {} (réseau nécessaire une fois), \
+             ou se lisent dans ARONDE_SOURCES=<dossier>.",
+            crate::catalog::origin()
+        );
+        return;
+    }
+    println!("Métiers disponibles :");
     println!();
-    if interrupted || errors > 0 {
-        println!(
-            "Framework '{}' incomplete: {done} action(s) taken, {already_done} already conform, {skipped} skipped.",
-            framework.name
-        );
-        println!(
-            "Fix the reported issue and run again — it will resume where it stopped: aronde install {}",
-            framework.id
-        );
+    for entry in entries {
+        match entry {
+            Ok(entry) => {
+                println!("  {} — {}", entry.name, entry.summary);
+                println!("      outil : {} · fiche : aronde read {}", entry.tool_name, entry.id);
+                if let Some(license) = &entry.license {
+                    println!("      contenus sous licence {license}");
+                }
+                println!("      installer : aronde install {}", entry.id);
+                println!();
+            }
+            Err((id, e)) => {
+                println!("  {id} — illisible : {e}");
+                println!();
+            }
+        }
+    }
+}
+
+pub fn read(id: &str) {
+    let sources = sources::load();
+    if !sources.frameworks().iter().any(|c| c == id) {
+        eprintln!("Métier inconnu : « {id} » (voir : aronde list)");
+        exit(2);
+    }
+    match sources.readme(id) {
+        Ok(text) => print!("{text}"),
+        Err(e) => fail(&e),
+    }
+}
+
+pub fn check(id: Option<&str>) {
+    let sources = sources::load();
+    let frameworks: Vec<String> = match id {
+        Some(id) => {
+            if !sources.frameworks().iter().any(|c| c == id) {
+                eprintln!("Métier inconnu : « {id} » (voir : aronde list)");
+                exit(2);
+            }
+            vec![id.to_string()]
+        }
+        None => sources.frameworks(),
+    };
+    let mut all_done = true;
+    for id in frameworks {
+        let (framework, recipe) = load_framework(&sources, &id).unwrap_or_else(|e| fail(&e));
+        let inspection = inspect(&sources, &id).unwrap_or_else(|e| fail(&e));
+        println!("Métier « {} » — outil : {}", framework.name, recipe.name);
+        if let Some(problem) = &inspection.blocked {
+            println!("  {} {problem}", Tone::Problem.symbol());
+        }
+        for (tone, text) in &inspection.lines {
+            println!("  {} {text}", tone.symbol());
+        }
+        if inspection.complete() {
+            println!("  → complet : rien à installer.");
+        } else {
+            all_done = false;
+            println!("  → reste à faire : aronde install {}", framework.id);
+        }
+        println!();
+    }
+    if !all_done {
         exit(1);
     }
-    if dry_run {
-        println!("Simulation over — nothing was modified.");
-        println!(
-            "To apply: aronde install {} (confirmation asked, or --yes).",
-            framework.id
-        );
-    } else {
-        println!(
-            "Framework '{}': {done} action(s) taken, {already_done} already conform, {skipped} skipped.",
-            framework.name
-        );
-        println!(
-            "A second run will do nothing: aronde check {} · guide: aronde read {}",
-            framework.id, framework.id
-        );
+}
+
+pub fn install_cli(id: &str, dry_run: bool, yes: bool) {
+    let sources = sources::load();
+    let (framework, recipe) = load_framework(&sources, id).unwrap_or_else(|e| fail(&e));
+    println!("Métier « {} » — outil : {}", framework.name, recipe.name);
+    if let Some(description) = &recipe.description {
+        println!("Outil : {description}");
+    }
+    if let Some(description) = &framework.description {
+        println!("{description}");
+    }
+    println!("La fiche, avant d'agir : aronde read {}", framework.id);
+
+    if !dry_run && !yes {
+        println!();
+        if !Terminal.confirm(&format!("Appliquer ces {} étapes ?", recipe.steps.len())) {
+            println!("Annulé : rien n'a été modifié.");
+            return;
+        }
+    }
+
+    let report = install(sources, id, dry_run, Arc::new(Terminal)).unwrap_or_else(|e| fail(&e));
+    println!();
+    println!("{}", conclusion(&report, &framework.name));
+    match report.ending {
+        Ending::Blocked(_) | Ending::Interrupted => exit(1),
+        Ending::Simulated => {
+            println!("Pour appliquer : aronde install {} (confirmation demandée, ou --yes).", framework.id)
+        }
+        Ending::Complete => {}
     }
 }

@@ -1,0 +1,12 @@
+# SPDX-FileCopyrightText: 2026 noesya
+# SPDX-License-Identifier: EUPL-1.2
+[Desktop Entry]
+Type=Application
+Name=Aronde
+GenericName=Outils d'IA souverains
+Comment=Installer et régler des outils d'IA souverains, métier par métier
+Exec=aronde
+Icon=aronde
+Terminal=false
+Categories=Utility;Development;
+StartupWMClass=aronde

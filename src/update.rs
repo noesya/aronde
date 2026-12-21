@@ -5,8 +5,8 @@
 //! - at most **one check per day** (state in
 //!   `~/.aronde/update.txt`), so no command is slowed down;
 //! - **can be disabled**: `ARONDE_NO_UPDATE=1`;
-//! - the latest version is read from the Codeberg releases
-//!   (`noesya/aronde`, Forgejo API);
+//! - the latest version is read from the forge releases
+//!   (`noesya/aronde`, GitHub API);
 //! - the archive matching the platform is downloaded, its SHA-256 sum
 //!   is verified against `checksums.txt`, the old binary is kept
 //!   (`aronde.aronde-<timestamp>`) and the new one takes its place;
@@ -23,46 +23,41 @@ use serde_json::Value;
 use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
-const FORGE: &str = "https://codeberg.org";
-const REPO: &str = "noesya/aronde";
+use crate::forge::{API, APP as REPO, URL as FORGE};
 
-/// Runs at the start of every command (except help). Silent when all
-/// is well; never interrupts the requested command.
-pub fn check_at_startup() {
+/// Runs at startup. Returns what is worth telling the user (empty when
+/// all is well); never interrupts what follows.
+pub fn check_at_startup() -> Vec<String> {
+    let mut notices = Vec::new();
     if disabled() {
-        return;
+        return notices;
     }
     // In development (cargo run, target/), nothing is touched.
     if let Ok(exe) = std::env::current_exe() {
         if exe.to_string_lossy().contains("target") {
-            return;
+            return notices;
         }
     }
     if checked_today() {
-        return;
+        return notices;
     }
     record_check();
 
     let local = env!("CARGO_PKG_VERSION").to_string();
     let Ok(latest) = latest_version() else {
-        return; // no network, Codeberg silent: carry on in silence
+        return notices; // no network, forge silent: carry on in silence
     };
     if !is_newer(&latest, &local) {
-        return;
+        return notices;
     }
 
-    eprintln!(
-        "Aronde {latest} is available (local version: {local}) — updating automatically…"
-    );
     let journal = Journal::open();
     match apply(&latest) {
         Ok(old) => {
-            eprintln!("Aronde updated to {latest}. Previous binary kept: {old}.");
-            eprintln!(
-                "This command continues on {local}; the new version takes effect on the next launch."
-            );
+            notices.push(format!(
+                "Aronde {latest} est installé (ancienne version gardée : {old}). Il prendra effet au prochain lancement."
+            ));
             journal.event(
                 "aronde",
                 "update",
@@ -71,7 +66,9 @@ pub fn check_at_startup() {
             );
         }
         Err(error) => {
-            eprintln!("Update failed: {error}. Aronde continues on {local}.");
+            notices.push(format!(
+                "La mise à jour vers Aronde {latest} a échoué : {error}. Aronde continue en {local}."
+            ));
             journal.event(
                 "aronde",
                 "update",
@@ -80,25 +77,25 @@ pub fn check_at_startup() {
             );
         }
     }
+    notices
 }
 
-/// What `aronde version` displays.
-pub fn show() {
-    println!(
-        "aronde {} ({}/{})",
+/// Version, platform, update and frameworks: `aronde version` and the
+/// window's "À propos".
+pub fn describe() -> Vec<String> {
+    let mut lines = vec![format!(
+        "Aronde {} ({}/{})",
         env!("CARGO_PKG_VERSION"),
         crate::session::current_system(),
         std::env::consts::ARCH
-    );
+    )];
     if disabled() {
-        println!("Update on startup: disabled (ARONDE_NO_UPDATE is set).");
+        lines.push("Mise à jour au lancement : désactivée (ARONDE_NO_UPDATE).".into());
     } else {
-        println!(
-            "Update on startup: enabled, at most one check per day \
-             (ARONDE_NO_UPDATE=1 to disable)."
-        );
+        lines.push("Mise à jour au lancement : active, une vérification par jour au plus.".into());
     }
-    crate::catalog::show();
+    lines.push(crate::catalog::describe());
+    lines
 }
 
 pub(crate) fn disabled() -> bool {
@@ -132,16 +129,16 @@ fn record_check() {
     let _ = fs::write(state_file(), today());
 }
 
-/// Latest published version (Forgejo API, "tag_name" field).
+/// Latest published version (GitHub API, "tag_name" field).
 fn latest_version() -> Result<String, String> {
     let response = send_request(
-        &format!("{FORGE}/api/v1/repos/{REPO}/releases/latest"),
+        &format!("{API}/repos/{REPO}/releases/latest"),
         "GET",
-        &["Accept: application/json".to_string()],
+        &["Accept: application/vnd.github+json".to_string()],
         None,
     )?;
     let value: Value =
-        serde_json::from_str(&response).map_err(|_| "unreadable Codeberg response".to_string())?;
+        serde_json::from_str(&response).map_err(|_| "unreadable response from the forge".to_string())?;
     Ok(value
         .get("tag_name")
         .and_then(|tag| tag.as_str())
@@ -187,7 +184,7 @@ fn platform() -> &'static str {
 
 /// Downloads `url` to `target` (silently), through the system's curl.
 pub(crate) fn download(url: &str, target: &Path) -> Result<(), String> {
-    let output = Command::new("curl")
+    let output = crate::process::command("curl")
         .args(["-fsSL", "--connect-timeout", "5", "--max-time", "600"])
         .arg("-o")
         .arg(target)
@@ -209,11 +206,11 @@ pub(crate) fn download(url: &str, target: &Path) -> Result<(), String> {
 fn sha256(path: &Path) -> Result<String, String> {
     let name = path.to_string_lossy().to_string();
     let output = if cfg!(target_os = "windows") {
-        Command::new("certutil").args(["-hashfile", &name, "SHA256"]).output()
+        crate::process::command("certutil").args(["-hashfile", &name, "SHA256"]).output()
     } else if cfg!(target_os = "macos") {
-        Command::new("shasum").args(["-a", "256", &name]).output()
+        crate::process::command("shasum").args(["-a", "256", &name]).output()
     } else {
-        Command::new("sha256sum").arg(&name).output()
+        crate::process::command("sha256sum").arg(&name).output()
     }
     .map_err(|e| format!("sum tool unavailable: {e}"))?;
     if !output.status.success() {
@@ -234,7 +231,7 @@ fn sha256(path: &Path) -> Result<String, String> {
 /// (tar on Unix, Expand-Archive on Windows).
 fn unpack(archive: &Path, folder: &Path) -> Result<PathBuf, String> {
     let status = if cfg!(target_os = "windows") {
-        Command::new("powershell")
+        crate::process::command("powershell")
             .args(["-NoProfile", "-NonInteractive", "-Command"])
             .arg(format!(
                 "Expand-Archive -Force -LiteralPath '{}' -DestinationPath '{}'",
@@ -243,7 +240,7 @@ fn unpack(archive: &Path, folder: &Path) -> Result<PathBuf, String> {
             ))
             .status()
     } else {
-        Command::new("tar")
+        crate::process::command("tar")
             .arg("-xzf")
             .arg(archive)
             .arg("-C")

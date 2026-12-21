@@ -1,21 +1,13 @@
-Aronde — installer, configurer et vérifier des outils d'IA souverains
-----------------------------------------------------------------------
+Aronde — des outils d'IA souverains, métier par métier
 
-Installation : double-cliquez sur « Install-Aronde.command ».
-Le binaire est copié dans votre dossier personnel, dans ~/.local/bin.
+Installation : glissez l'icône Aronde sur le dossier Applications, puis ouvrez Aronde depuis le Launchpad ou le dossier Applications.
 
-Premiers pas, dans le Terminal :
-  aronde list            les cadres métiers disponibles
-  aronde read code       la fiche pédagogique d'un cadre
-  aronde install code    installer et configurer un cadre
+Au premier lancement, macOS peut refuser d'ouvrir l'app parce qu'elle ne vient pas de l'App Store. Ouvrez alors Réglages Système → Confidentialité et sécurité, descendez jusqu'au message sur Aronde et cliquez sur « Ouvrir quand même ».
 
-Principes : vérifier avant d'agir, ne faire que ce qui manque
-(deuxième passage = rien à faire), sauvegarde de tout fichier modifié,
-journal de chaque action, clés d'API dans le trousseau du système.
+Aronde vous présente les métiers disponibles. Pour chacun, « Découvrir » affiche la fiche, « Installer » règle les outils étape par étape. Chaque étape est expliquée avant d'agir, rien n'est refait si c'est déjà en place, chaque fichier modifié est sauvegardé et chaque action est notée dans un journal. Les clés d'accès sont rangées dans le trousseau de macOS.
 
-La mise à jour se fait au lancement (au plus une vérification par
-jour ; désactivable avec la variable ARONDE_NO_UPDATE=1).
+Aronde et ses métiers se mettent à jour tout seuls au lancement, au plus une fois par jour.
 
-Code sous licence EUPL-1.2, contenus sous licence CC BY-SA 4.0.
-Dépôt : https://codeberg.org/noesya/aronde
-Cadres métiers : https://codeberg.org/noesya/aronde-metiers
+Pour la ligne de commande : /Applications/Aronde.app/Contents/MacOS/aronde help
+
+Code sous licence EUPL-1.2, contenus sous licence CC BY-SA 4.0. Un projet noesya.
