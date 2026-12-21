@@ -21,8 +21,10 @@
 # Prerequisites (checked below):
 #   brew install rustup zig dpkg gh && rustup-init -y
 #   cargo install --locked cargo-zigbuild
-# Publication: GitHub CLI signed in (gh auth login), and the
-# v<version> tag already pushed to origin.
+# Publication: GitHub CLI signed in (gh auth login), a clean tree and
+# HEAD already pushed to origin/main. The v<version> tag is created on
+# HEAD and pushed by the script if it does not exist yet; an existing
+# tag must point to HEAD.
 
 set -euo pipefail
 
@@ -71,16 +73,26 @@ if [ "$PUBLISH" = 1 ]; then
     echo "GitHub CLI missing or signed out: brew install gh && gh auth login" >&2
     exit 1
   fi
-  if ! git ls-remote --exit-code --tags origin "refs/tags/$TAG" >/dev/null; then
-    echo "Tag $TAG is not on origin: create and push it first." >&2
-    exit 1
-  fi
-  if [ "$(git rev-parse "$TAG^{commit}" 2>/dev/null)" != "$(git rev-parse HEAD)" ]; then
-    echo "HEAD is not $TAG: check out the tag before publishing." >&2
-    exit 1
-  fi
   if [ -n "$(git status --porcelain)" ]; then
-    echo "Uncommitted changes: publish from a clean tree." >&2
+    echo "Uncommitted changes: commit them, then publish from a clean tree." >&2
+    exit 1
+  fi
+  git fetch --quiet origin main --tags
+  if ! git merge-base --is-ancestor HEAD origin/main; then
+    echo "HEAD is not on origin/main: push your commits first (git push)." >&2
+    exit 1
+  fi
+  # The tag: reused if it points to HEAD, created after the build otherwise.
+  REMOTE_TAG="$(git ls-remote --tags origin "refs/tags/$TAG^{}" "refs/tags/$TAG" | awk '{print $1}' | tail -1)"
+  LOCAL_TAG="$(git rev-parse -q --verify "$TAG^{commit}" || true)"
+  for existing in "$REMOTE_TAG" "$LOCAL_TAG"; do
+    if [ -n "$existing" ] && [ "$existing" != "$(git rev-parse HEAD)" ]; then
+      echo "Tag $TAG already exists on another commit: raise the version in Cargo.toml." >&2
+      exit 1
+    fi
+  done
+  if gh release view "$TAG" --repo "$REPO" >/dev/null 2>&1; then
+    echo "Release $TAG already published: raise the version in Cargo.toml." >&2
     exit 1
   fi
 fi
@@ -173,13 +185,20 @@ echo "== Checksums"
 
 if [ "$PUBLISH" = 0 ]; then
   echo
-  echo "Packages ready in release/dist/. To publish: tag v$V, push it, then"
+  echo "Packages ready in release/dist/. To publish v$V (tag created and pushed):"
   echo "  release/release.sh --publish"
   exit 0
 fi
 
 # -------------------------------------------------------------- publish
 echo "== Publication on $FORGE/$REPO"
+if [ -z "$LOCAL_TAG" ]; then
+  git tag -a "$TAG" -m "Aronde $V"
+  echo "Tag $TAG created on $(git rev-parse --short HEAD)"
+fi
+if [ -z "$REMOTE_TAG" ]; then
+  git push origin "refs/tags/$TAG"
+fi
 NOTES=""
 read -r -d '' NOTES <<EOF || true
 Aronde $V
@@ -195,7 +214,7 @@ L'app n'est pas encore signée par Apple ni par Microsoft : au premier lancement
 
 Les sommes SHA-256 de chaque fichier sont dans checksums.txt.
 
-Au premier lancement, Aronde télécharge les métiers ($FORGE/$FRAMEWORKS). Aronde et ses métiers se mettent ensuite à jour tout seuls au lancement, au plus une fois par jour.
+Au premier lancement, Aronde télécharge les métiers ($FORGE/$FRAMEWORKS). Ensuite, Aronde se met à jour tout seul au lancement (une fois par jour au plus), et ses métiers à chaque ouverture.
 
 Code sous licence EUPL-1.2, contenus sous licence CC BY-SA 4.0.
 EOF

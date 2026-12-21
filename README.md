@@ -126,13 +126,13 @@ Puis, à chaque version : mettre à jour `version` dans `Cargo.toml`, committer,
 release/release.sh
 ```
 
-construit et teste, puis range dans `release/dist/` les DMG puce Apple et Intel (avec `Aronde.app` et son icône), le ZIP Windows avec son installateur et son icône, les `.deb` amd64 et arm64 (avec entrée de menu), les archives binaires (lues par la mise à jour automatique) et `checksums.txt`. Pour publier : créer et pousser l'étiquette `vX.Y.Z`, puis
+construit et teste, puis range dans `release/dist/` les DMG puce Apple et Intel (avec `Aronde.app` et son icône), le ZIP Windows avec son installateur et son icône, les `.deb` amd64 et arm64 (avec entrée de menu), les archives binaires (lues par la mise à jour automatique) et `checksums.txt`. Pour publier : committer et pousser sur `main`, puis
 
 ```sh
 release/release.sh --publish
 ```
 
-qui crée la version sur GitHub (avec le GitHub CLI, `gh auth login` une fois) et y dépose tous les fichiers. Le code Linux et Windows est compilé par compilation croisée mais n'est testé que sur macOS : voir [`DEPENDANCES.md`](DEPENDANCES.md).
+qui vérifie que l'arbre est propre et que `HEAD` est sur `origin/main`, construit, crée l'étiquette `vX.Y.Z` sur `HEAD` et la pousse (si elle existe déjà, elle doit pointer sur `HEAD`), puis crée la version sur GitHub (avec le GitHub CLI, `gh auth login` une fois) et y dépose tous les fichiers. Une version déjà publiée n'est jamais écrasée : changez `version` dans `Cargo.toml`. Le code Linux et Windows est compilé par compilation croisée mais n'est testé que sur macOS : voir [`DEPENDANCES.md`](DEPENDANCES.md).
 
 ## Licences
 
