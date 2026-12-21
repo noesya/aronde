@@ -1,0 +1,24 @@
+Aronde — installer, configurer et vérifier des outils d'IA souverains
+----------------------------------------------------------------------
+
+Installation : dézippez l'archive, puis double-cliquez sur
+« Install-Aronde.bat ». Le binaire est copié dans votre dossier
+personnel, dans .local\bin.
+
+Premiers pas, dans l'invite de commandes (rouverte après
+l'installation) :
+  aronde list            les cadres métiers disponibles
+  aronde read code       la fiche pédagogique d'un cadre
+  aronde install code    installer et configurer un cadre
+
+Principes : vérifier avant d'agir, ne faire que ce qui manque
+(deuxième passage = rien à faire), sauvegarde de tout fichier modifié,
+journal de chaque action, clés d'API dans le gestionnaire
+d'identifiants de Windows.
+
+La mise à jour se fait au lancement (au plus une vérification par
+jour ; désactivable avec la variable ARONDE_NO_UPDATE=1).
+
+Code sous licence EUPL-1.2, contenus sous licence CC BY-SA 4.0.
+Dépôt : https://codeberg.org/noesya/aronde
+Cadres métiers : https://codeberg.org/noesya/aronde-metiers

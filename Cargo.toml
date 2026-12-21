@@ -1,0 +1,23 @@
+# SPDX-FileCopyrightText: 2026 noesya
+# SPDX-License-Identifier: EUPL-1.2
+
+[package]
+name = "aronde"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.70"
+license = "EUPL-1.2"
+description = "Installe, configure et vérifie des outils d'IA souverains (locaux d'abord, repli sur un cloud souverain), cadre métier par cadre métier."
+keywords = ["ia", "souverainete", "cli", "local-first", "scaleway"]
+categories = ["command-line-utilities"]
+
+[dependencies]
+# Lecture des recettes et des cadres (format TOML) — voir DEPENDANCES.md.
+serde = { version = "1", features = ["derive"] }
+toml = "0.8"
+# Fusion de fichiers JSON (opencode.json) en conservant l'ordre des clés.
+serde_json = { version = "1", features = ["preserve_order"] }
+
+[profile.release]
+lto = true
+strip = true

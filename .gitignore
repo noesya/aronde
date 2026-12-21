@@ -1,0 +1,4 @@
+/target
+/dist
+*.aronde-*
+.DS_Store
