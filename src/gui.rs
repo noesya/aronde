@@ -185,7 +185,10 @@ impl App {
             let mut broken = Vec::new();
             for entry in engine::entries(&sources) {
                 match entry {
-                    Ok(entry) => {
+                    Ok(mut entry) => {
+                        for (_, text) in &mut entry.rules {
+                            *text = without_comments(text);
+                        }
                         let readme = without_comments(&sources.readme(&entry.id).unwrap_or_default());
                         cards.push(Card { entry, readme, state: State::Checking, note: None });
                     }
@@ -460,6 +463,98 @@ fn launch_first(state: &State) -> bool {
     matches!(state, State::Ready | State::Closed(_) | State::Blocked(_))
 }
 
+/// Left column of the framework page: what it is, what to do, its guide.
+fn framework_left(ui: &mut egui::Ui, card: &Card, markdown: &mut CommonMarkCache, act: &mut PageActions) {
+    if let Some(description) = &card.entry.description {
+        ui.label(description);
+    }
+    let mut tool = format!("Outil : {}", card.entry.tool_name);
+    if let Some(description) = &card.entry.tool_description {
+        tool.push_str(&format!(" — {description}"));
+    }
+    ui.label(RichText::new(tool).color(MUTED));
+    if let Some(license) = &card.entry.license {
+        ui.label(RichText::new(format!("Contenus sous licence {license}")).color(MUTED).small());
+    }
+    match &card.state {
+        State::Blocked(problem) | State::Error(problem) => {
+            ui.label(RichText::new(problem).color(BAD));
+        }
+        State::Closed(problem) => {
+            ui.label(RichText::new(problem).color(WAIT));
+        }
+        _ => {}
+    }
+    ui.horizontal_wrapped(|ui| {
+        let enabled = matches!(card.state, State::Ready | State::Todo(_));
+        if let Some(label) = &card.entry.launch {
+            let button = if launch_first(&card.state) {
+                primary(label)
+            } else {
+                egui::Button::new(label.clone())
+            };
+            if ui.add(button).clicked() {
+                act.launch = true;
+            }
+        }
+        let label = install_label(&card.state);
+        let button = if launch_first(&card.state) && card.entry.launch.is_some() {
+            egui::Button::new(label)
+        } else {
+            primary(label)
+        };
+        if ui.add_enabled(enabled, button).clicked() {
+            act.install = Some(false);
+        }
+        if ui
+            .add_enabled(enabled, egui::Button::new("Voir ce qui serait fait, sans rien modifier"))
+            .clicked()
+        {
+            act.install = Some(true);
+        }
+        if ui.button("Vérifier à nouveau").clicked() {
+            act.recheck = true;
+        }
+    });
+    note(ui, card);
+    ui.separator();
+    if card.readme.is_empty() {
+        ui.label(RichText::new("Pas de fiche pour ce métier.").color(MUTED));
+    } else {
+        CommonMarkViewer::new().show(ui, markdown, &card.readme);
+    }
+}
+
+#[derive(Default)]
+struct PageActions {
+    install: Option<bool>,
+    recheck: bool,
+    launch: bool,
+}
+/// Right column of the framework page: what Aronde hands the tool,
+/// one foldable block per text, all closed at first.
+fn rules_panel(ui: &mut egui::Ui, markdown: &mut CommonMarkCache, tool: &str, rules: &[(String, String)]) {
+    ui.label(bold("Règles du métier", 20.0));
+    ui.label(
+        RichText::new(format!("Ce qu'Aronde transmet à {tool}. Cliquez sur un titre pour le lire."))
+            .color(MUTED),
+    );
+    ui.add_space(8.0);
+    if rules.is_empty() {
+        ui.label(RichText::new("Ce métier ne transmet pas de règles.").color(MUTED));
+        return;
+    }
+    for (index, (title, text)) in rules.iter().enumerate() {
+        egui::CollapsingHeader::new(RichText::new(title).strong())
+            .id_salt(("rule", index))
+            .default_open(false)
+            .show(ui, |ui| {
+                CommonMarkViewer::new().show(ui, markdown, text);
+            });
+        ui.add_space(4.0);
+    }
+}
+
 fn install_label(state: &State) -> &'static str {
     match state {
         State::Ready => "Vérifier et compléter",
@@ -724,9 +819,6 @@ impl App {
             return;
         }
         let card = &self.cards[index];
-        let mut install = None;
-        let mut recheck = false;
-        let mut launch = false;
 
         ui.horizontal(|ui| {
             ui.heading(&card.entry.name);
@@ -734,68 +826,37 @@ impl App {
                 state_badge(ui, &card.state);
             });
         });
-        if let Some(description) = &card.entry.description {
-            ui.label(description);
-        }
-        let mut tool = format!("Outil : {}", card.entry.tool_name);
-        if let Some(description) = &card.entry.tool_description {
-            tool.push_str(&format!(" — {description}"));
-        }
-        ui.label(RichText::new(tool).color(MUTED));
-        if let Some(license) = &card.entry.license {
-            ui.label(RichText::new(format!("Contenus sous licence {license}")).color(MUTED).small());
-        }
-        match &card.state {
-            State::Blocked(problem) | State::Error(problem) => {
-                ui.label(RichText::new(problem).color(BAD));
-            }
-            State::Closed(problem) => {
-                ui.label(RichText::new(problem).color(WAIT));
-            }
-            _ => {}
-        }
-        ui.horizontal_wrapped(|ui| {
-            let enabled = matches!(card.state, State::Ready | State::Todo(_));
-            if let Some(label) = &card.entry.launch {
-                let button = if launch_first(&card.state) {
-                    primary(label)
-                } else {
-                    egui::Button::new(label.clone())
-                };
-                if ui.add(button).clicked() {
-                    launch = true;
-                }
-            }
-            let label = install_label(&card.state);
-            let button = if launch_first(&card.state) && card.entry.launch.is_some() {
-                egui::Button::new(label)
-            } else {
-                primary(label)
-            };
-            if ui.add_enabled(enabled, button).clicked() {
-                install = Some(false);
-            }
-            if ui
-                .add_enabled(enabled, egui::Button::new("Voir ce qui serait fait, sans rien modifier"))
-                .clicked()
-            {
-                install = Some(true);
-            }
-            if ui.button("Vérifier à nouveau").clicked() {
-                recheck = true;
-            }
-        });
-        note(ui, card);
-        ui.separator();
+        ui.add_space(6.0);
 
-        let readme = card.readme.clone();
-        ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
-            if readme.is_empty() {
-                ui.label(RichText::new("Pas de fiche pour ce métier.").color(MUTED));
-            } else {
-                CommonMarkViewer::new().show(ui, &mut self.markdown, &readme);
-            }
+        // Two columns: the framework on the left (what it is, what to
+        // do, its guide), what it hands the tool on the right.
+        let gap = 24.0;
+        let total = ui.available_width();
+        let right_width = (total * 0.42).clamp(300.0, 560.0);
+        let left_width = (total - right_width - gap).max(260.0);
+        let height = ui.available_height();
+        let rules = &card.entry.rules;
+        let tool_name = &card.entry.tool_name;
+        let markdown = &mut self.markdown;
+        let mut act = PageActions::default();
+        ui.horizontal_top(|ui| {
+            let size = egui::vec2(left_width, height);
+            ui.allocate_ui_with_layout(size, Layout::top_down(Align::Min), |ui| {
+                ScrollArea::vertical().id_salt("framework-left").auto_shrink(false).show(ui, |ui| {
+                    framework_left(ui, card, markdown, &mut act);
+                });
+            });
+            ui.add_space(gap / 2.0);
+            ui.separator();
+            ui.add_space(gap / 2.0);
+            let size = egui::vec2(ui.available_width(), height);
+            ui.allocate_ui_with_layout(size, Layout::top_down(Align::Min), |ui| {
+                ScrollArea::vertical().id_salt("framework-right").auto_shrink(false).show(ui, |ui| {
+                    rules_panel(ui, markdown, tool_name, rules);
+                });
+            });
         });
+        let PageActions { install, recheck, launch } = act;
 
         if recheck {
             self.cards[index].state = State::Checking;

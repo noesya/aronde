@@ -115,6 +115,9 @@ pub struct Entry {
     /// Text of the "open the tool" button, when the recipe says how to
     /// open it on this system.
     pub launch: Option<String>,
+    /// What the framework hands the tool, to show it: the instruction
+    /// (if any), then each document (title, Markdown text).
+    pub rules: Vec<(String, String)>,
 }
 
 /// Every framework available, readable or not (`Err` carries the
@@ -126,6 +129,7 @@ pub fn entries(sources: &Sources) -> Vec<Result<Entry, (String, String)>> {
         .map(|id| match load_framework(sources, &id) {
             Ok((framework, recipe)) => Ok(Entry {
                 launch: launch_label(&recipe),
+                rules: rules(sources, &framework),
                 id: framework.id,
                 name: framework.name,
                 summary: framework.summary,
@@ -137,6 +141,20 @@ pub fn entries(sources: &Sources) -> Vec<Result<Entry, (String, String)>> {
             Err(e) => Err((id, e)),
         })
         .collect()
+}
+
+fn rules(sources: &Sources, framework: &crate::recipe::Framework) -> Vec<(String, String)> {
+    let mut rules = Vec::new();
+    if let Some(instruction) = framework.tool.params.get("instruction").and_then(|v| v.as_str()) {
+        rules.push(("Consigne de l'assistant".to_string(), instruction.to_string()));
+    }
+    for document in &framework.tool.documents {
+        let text = sources
+            .framework_file(&framework.id, &document.path)
+            .unwrap_or_else(|e| format!("Document illisible : {e}"));
+        rules.push((document.title.clone(), text));
+    }
+    rules
 }
 
 fn launch_label(recipe: &Recipe) -> Option<String> {
